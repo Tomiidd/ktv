@@ -32,6 +32,8 @@ import com.wildktv.app.data.SongEntity
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
 import java.io.File
+import java.text.Collator
+import java.util.Locale
 
 @Composable
 fun LocalLibraryPane(
@@ -51,10 +53,10 @@ fun LocalLibraryPane(
     onRequestStoragePermission: () -> Unit,
     onGoToOnline: () -> Unit
 ) {
-    var newestFirst by remember { mutableStateOf(true) }
+    var sortByName by remember { mutableStateOf(false) }
     var pendingDeleteSong by remember { mutableStateOf<SongEntity?>(null) }
 
-    val filtered = remember(songs, filter, newestFirst) {
+    val filtered = remember(songs, filter, sortByName) {
         val q = filter.trim().lowercase()
         val matched = if (q.isEmpty()) songs
         else songs.filter {
@@ -62,8 +64,15 @@ fun LocalLibraryPane(
                 it.artist.lowercase().contains(q) ||
                 it.pinyinInitials.lowercase().contains(q)
         }
-        if (newestFirst) matched.sortedByDescending { it.addedAt }
-        else matched.sortedBy { it.addedAt }
+        if (sortByName) {
+            val zhCollator = Collator.getInstance(Locale.CHINA)
+            matched.sortedWith { a, b ->
+                val cmp = zhCollator.compare(a.title, b.title)
+                if (cmp != 0) cmp else b.addedAt.compareTo(a.addedAt)
+            }
+        } else {
+            matched.sortedByDescending { it.addedAt }
+        }
     }
 
     Column(
@@ -91,7 +100,7 @@ fun LocalLibraryPane(
                     .background(KtvSurfaceElevated)
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
-                        onClick = { newestFirst = !newestFirst }
+                        onClick = { sortByName = !sortByName }
                     )
                     .padding(horizontal = 12.dp, vertical = 14.dp)
             ) {
@@ -100,13 +109,13 @@ fun LocalLibraryPane(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        Icons.Default.Schedule,
+                        if (sortByName) Icons.Default.SortByAlpha else Icons.Default.Schedule,
                         contentDescription = null,
                         tint = KtvNeonCyan,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        if (newestFirst) "最新下载 ↓" else "最早下载 ↑",
+                        if (sortByName) "按名称排序" else "按时间排序",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
