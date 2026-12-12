@@ -502,11 +502,16 @@ fun PlayerOverlayScreen(
                             color = KtvTextSecondary,
                             fontSize = 12.sp
                         )
-                        OutlinedTextField(
+                        TvSearchTextField(
                             value = lyricQueryInput,
                             onValueChange = { lyricQueryInput = it },
-                            singleLine = true,
-                            placeholder = { Text("输入歌名 歌手...") }
+                            placeholder = "按确认键输入歌名 歌手...",
+                            accentColor = KtvNeonPink,
+                            modifier = Modifier.fillMaxWidth(),
+                            onImeAction = {
+                                showLyricSearchDialog = false
+                                onManualSearchLyrics(lyricQueryInput)
+                            }
                         )
                     }
                 },

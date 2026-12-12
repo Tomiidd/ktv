@@ -1,14 +1,31 @@
 package com.wildktv.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,13 +34,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wildktv.app.ui.theme.KtvGold
+import com.wildktv.app.ui.theme.KtvSurface
+import com.wildktv.app.ui.theme.KtvTextSecondary
+import kotlinx.coroutines.delay
 
 /**
  * Adds unmistakable TV remote D-pad focus highlight (bright 3dp gold ring + subtle zoom)
@@ -96,5 +122,149 @@ fun TvFocusIconButton(
         contentAlignment = Alignment.Center
     ) {
         content()
+    }
+}
+
+/**
+ * TV-friendly search/text input field:
+ * - Moving TV remote D-pad focus onto it only shows a gold highlight border (NO auto-popup keyboard).
+ * - Clicking OK / Confirm on TV remote (or tapping on phone) enters edit mode and opens the soft keyboard.
+ * - Pressing Back, Search/Done, or leaving focus cleanly hides the keyboard and returns to browse mode.
+ */
+@Composable
+fun TvSearchTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+    imeAction: ImeAction = ImeAction.Search,
+    onImeAction: (() -> Unit)? = null
+) {
+    var isEditing by remember { mutableStateOf(false) }
+    var gainedFocusInEdit by remember { mutableStateOf(false) }
+    var restoreBoxFocus by remember { mutableStateOf(false) }
+
+    val boxFocusRequester = remember { FocusRequester() }
+    val editFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    BackHandler(enabled = isEditing) {
+        keyboardController?.hide()
+        isEditing = false
+        gainedFocusInEdit = false
+        restoreBoxFocus = true
+    }
+
+    LaunchedEffect(isEditing) {
+        if (isEditing) {
+            gainedFocusInEdit = false
+            delay(40)
+            runCatching { editFocusRequester.requestFocus() }
+            keyboardController?.show()
+        } else if (restoreBoxFocus) {
+            restoreBoxFocus = false
+            delay(40)
+            runCatching { boxFocusRequester.requestFocus() }
+        }
+    }
+
+    if (isEditing) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier
+                .focusRequester(editFocusRequester)
+                .onFocusChanged { state ->
+                    if (state.isFocused) {
+                        gainedFocusInEdit = true
+                    } else if (gainedFocusInEdit) {
+                        keyboardController?.hide()
+                        isEditing = false
+                        gainedFocusInEdit = false
+                    }
+                },
+            singleLine = true,
+            placeholder = { Text(placeholder, fontSize = 13.sp) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accentColor) },
+            trailingIcon = {
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(Icons.Default.Clear, contentDescription = "清除")
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = imeAction),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    keyboardController?.hide()
+                    isEditing = false
+                    gainedFocusInEdit = false
+                    restoreBoxFocus = true
+                    onImeAction?.invoke()
+                },
+                onDone = {
+                    keyboardController?.hide()
+                    isEditing = false
+                    gainedFocusInEdit = false
+                    restoreBoxFocus = true
+                    onImeAction?.invoke()
+                }
+            ),
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = accentColor,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                focusedContainerColor = KtvSurface,
+                unfocusedContainerColor = KtvSurface
+            )
+        )
+    } else {
+        Row(
+            modifier = modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+                    .focusRequester(boxFocusRequester)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(KtvSurface)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .tvFocusable(
+                        shape = RoundedCornerShape(14.dp),
+                        focusedScale = 1.015f,
+                        onClick = { isEditing = true }
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+                Text(
+                    text = value.ifBlank { placeholder },
+                    color = if (value.isBlank()) KtvTextSecondary else Color.White,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (value.isNotEmpty()) {
+                TvFocusIconButton(
+                    onClick = { onValueChange("") },
+                    size = 34.dp
+                ) {
+                    Icon(
+                        Icons.Default.Clear,
+                        contentDescription = "清除",
+                        tint = KtvTextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }

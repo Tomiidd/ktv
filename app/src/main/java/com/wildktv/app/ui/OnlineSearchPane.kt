@@ -68,29 +68,14 @@ fun OnlineSearchPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
+            TvSearchTextField(
                 value = query,
                 onValueChange = onQueryChange,
+                placeholder = "按确认键输入歌名搜索（例：晴天 周杰伦 / 海阔天空）...",
+                accentColor = KtvNeonPink,
                 modifier = Modifier.weight(1f),
-                singleLine = true,
-                placeholder = { Text("联网搜歌下载（例：晴天 周杰伦 / 海阔天空）...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = KtvNeonPink) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = "清除")
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = KtvNeonPink,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                    focusedContainerColor = KtvSurface,
-                    unfocusedContainerColor = KtvSurface
-                )
+                imeAction = ImeAction.Search,
+                onImeAction = { onSearch(query) }
             )
 
             Button(

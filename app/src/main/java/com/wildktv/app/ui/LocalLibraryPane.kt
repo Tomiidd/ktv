@@ -69,27 +69,12 @@ fun LocalLibraryPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedTextField(
+            TvSearchTextField(
                 value = filter,
                 onValueChange = onFilterChange,
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                placeholder = { Text("搜离线歌名 / 歌手 / 拼音首字母 (如 ZJL、QT)...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = KtvNeonCyan) },
-                trailingIcon = {
-                    if (filter.isNotEmpty()) {
-                        IconButton(onClick = { onFilterChange("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = "清除")
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = KtvNeonCyan,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-                    focusedContainerColor = KtvSurface,
-                    unfocusedContainerColor = KtvSurface
-                )
+                placeholder = "按确认键搜歌名 / 歌手 / 拼音首字母 (如 ZJL、QT)...",
+                accentColor = KtvNeonCyan,
+                modifier = Modifier.weight(1f)
             )
 
             Button(
