@@ -104,7 +104,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     val player: ExoPlayer
     private val mediaSourceFactory: DefaultMediaSourceFactory
 
-    private val httpServer = KtvHttpServer(this, 8899)
+    private val httpServer = KtvHttpServer(this, 18899)
 
     // --- Flows from Room, USB Expansion Library & Downloader ---
     val downloadedSongs: StateFlow<List<SongEntity>> = dao.observeDownloadedSongs()

@@ -47,8 +47,14 @@ interface KtvRemoteBridge {
  */
 class KtvHttpServer(
     private val bridge: KtvRemoteBridge,
-    val port: Int = 8899
+    preferredPort: Int = 18899
 ) {
+    private val candidatePorts = listOf(preferredPort, 18900, 18901, 18902, 18903, 0).distinct()
+
+    @Volatile
+    var port: Int = preferredPort
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
@@ -59,21 +65,28 @@ class KtvHttpServer(
 
     fun start(): Boolean {
         if (isRunning) return true
-        return runCatching {
-            val ss = ServerSocket(port)
-            serverSocket = ss
-            isRunning = true
-            acceptJob = scope.launch {
-                while (isActive && !ss.isClosed) {
-                    val client = runCatching { ss.accept() }.getOrNull() ?: break
-                    launch { handleClient(client) }
+        for (p in candidatePorts) {
+            val bound = runCatching {
+                ServerSocket().apply {
+                    reuseAddress = true
+                    bind(java.net.InetSocketAddress(p))
                 }
+            }.getOrNull()
+            if (bound != null) {
+                serverSocket = bound
+                port = bound.localPort
+                isRunning = true
+                acceptJob = scope.launch {
+                    while (isActive && !bound.isClosed) {
+                        val client = runCatching { bound.accept() }.getOrNull() ?: break
+                        launch { handleClient(client) }
+                    }
+                }
+                return true
             }
-            true
-        }.getOrElse {
-            isRunning = false
-            false
         }
+        isRunning = false
+        return false
     }
 
     fun stop() {
