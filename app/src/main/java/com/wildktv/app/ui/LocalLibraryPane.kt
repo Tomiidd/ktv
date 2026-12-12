@@ -261,7 +261,7 @@ fun LocalLibraryPane(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 270.dp),
+                columns = GridCells.Adaptive(minSize = 290.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
@@ -342,14 +342,32 @@ private fun LocalSongCard(
         Spacer(Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                song.title,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    song.title,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TvFocusIconButton(
+                    onClick = onDelete,
+                    size = 26.dp
+                ) {
+                    Icon(
+                        Icons.Default.DeleteOutline,
+                        contentDescription = "删除缓存",
+                        tint = KtvTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             val mb = song.fileSizeBytes / (1024f * 1024f)
             val lrcTag = if (!song.localLyricsPath.isNullOrBlank()) " · 含歌词" else ""
@@ -361,7 +379,7 @@ private fun LocalSongCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallPillButton("立即唱", KtvNeonPink, onClick = onPlayNow)
                 SmallPillButton("+点歌", KtvViolet, onClick = onEnqueue)
                 if (!hasAiBacking) {
@@ -375,19 +393,8 @@ private fun LocalSongCard(
                             Text("配伴奏中...", color = KtvGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
-                        SmallPillButton("3秒配伴奏", Color(0xFF0284C7), onClick = onAiSeparate)
+                        SmallPillButton("配伴奏", Color(0xFF0284C7), onClick = onAiSeparate)
                     }
-                }
-                TvFocusIconButton(
-                    onClick = onDelete,
-                    size = 26.dp
-                ) {
-                    Icon(
-                        Icons.Default.DeleteOutline,
-                        contentDescription = "删除缓存",
-                        tint = KtvTextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
                 }
             }
         }
