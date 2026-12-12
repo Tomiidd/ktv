@@ -63,7 +63,7 @@ fun HotspotQrPane(
     onLogoutBili: () -> Unit
 ) {
     val primaryUrl = hostUrls.firstOrNull()
-    val qrBitmap = remember(primaryUrl) { primaryUrl?.let { generateQr(it) } }
+    val qrImageBitmap = remember(primaryUrl) { primaryUrl?.let { generateQr(it)?.asImageBitmap() } }
 
     Row(
         modifier = Modifier
@@ -104,7 +104,7 @@ fun HotspotQrPane(
 
             Spacer(Modifier.height(12.dp))
 
-            if (isServerRunning && qrBitmap != null && primaryUrl != null) {
+            if (isServerRunning && qrImageBitmap != null && primaryUrl != null) {
                 Box(
                     modifier = Modifier
                         .size(164.dp)
@@ -114,7 +114,7 @@ fun HotspotQrPane(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        bitmap = qrBitmap.asImageBitmap(),
+                        bitmap = qrImageBitmap,
                         contentDescription = "扫码点歌二维码",
                         modifier = Modifier.fillMaxSize()
                     )
@@ -468,8 +468,8 @@ fun HotspotQrPane(
 
     // Bilibili QR Login Dialog (TV-remote friendly)
     if (biliQrSession != null || biliQrStatus.isNotBlank()) {
-        val loginQrBitmap = remember(biliQrSession?.qrUrl) {
-            biliQrSession?.qrUrl?.let { generateQr(it) }
+        val loginQrImageBitmap = remember(biliQrSession?.qrUrl) {
+            biliQrSession?.qrUrl?.let { generateQr(it)?.asImageBitmap() }
         }
         val closeFocusRequester = remember { FocusRequester() }
         AlertDialog(
@@ -489,7 +489,7 @@ fun HotspotQrPane(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (loginQrBitmap != null) {
+                    if (loginQrImageBitmap != null) {
                         Box(
                             modifier = Modifier
                                 .size(196.dp)
@@ -499,7 +499,7 @@ fun HotspotQrPane(
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
-                                bitmap = loginQrBitmap.asImageBitmap(),
+                                bitmap = loginQrImageBitmap,
                                 contentDescription = "B站登录二维码",
                                 modifier = Modifier.fillMaxSize()
                             )

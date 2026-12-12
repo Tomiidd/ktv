@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -209,9 +210,19 @@ class BilibiliApi(
             22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
         )
 
+        private val WBI_FILTER_REGEX = Regex("[!'()*]")
+        private val CID_HTML_REGEX = Regex("\"cid\"\\s*:\\s*(\\d{6,})")
+        private val HTML_TAG_REGEX = Regex("<[^>]+>")
+        private val BRACKET_NOISE_REGEX = Regex("[【\\[(（][^】\\])）]*?(KTV|ktv|伴奏|纯伴奏|原唱|歌词|高清|MV|mv|消音|完整版|无损|动态歌词|立体声|卡拉OK|4K|1080P)[^】\\])）]*?[】\\])）]")
+        private val WORD_NOISE_REGEX = Regex("(?i)(KTV版?|纯伴奏|伴奏版|伴奏|高清MV|官方MV|MV|原唱|动态歌词|滚动歌词|纯享版|完整版|无水印)")
+        private val MULTI_SPACE_REGEX = Regex("\\s+")
+        private val GUILLEMET_REGEX = Regex("《([^》]+)》")
+        private val SEP_REGEX = Regex("\\s*[-—–_|/]\\s*")
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(6, 3, TimeUnit.MINUTES))
             .followRedirects(true)
             .build()
     }
@@ -286,7 +297,7 @@ class BilibiliApi(
     private fun buildWbiQuery(params: Map<String, String>, mixinKey: String): String {
         val sorted = TreeMap<String, String>()
         for ((k, v) in params) {
-            sorted[k] = v.replace(Regex("[!'()*]"), "")
+            sorted[k] = v.replace(WBI_FILTER_REGEX, "")
         }
         sorted["wts"] = (System.currentTimeMillis() / 1000L).toString()
         val query = sorted.entries.joinToString("&") { (k, v) ->
@@ -588,7 +599,7 @@ class BilibiliApi(
                 buildApiRequest("https://www.bilibili.com/video/$bvid/", cookie)
             ).execute().use { resp ->
                 val html = resp.body?.string().orEmpty()
-                val m = Regex("\"cid\"\\s*:\\s*(\\d{6,})").find(html)
+                val m = CID_HTML_REGEX.find(html)
                 val cid = m?.groupValues?.get(1)?.toLongOrNull() ?: 0L
                 if (cid > 0L) return cid to 0
                 Unit
@@ -805,7 +816,7 @@ class BilibiliApi(
 
     private fun decodeHtml(raw: String): String {
         return raw
-            .replace(Regex("<[^>]+>"), "")
+            .replace(HTML_TAG_REGEX, "")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
@@ -826,12 +837,12 @@ class BilibiliApi(
 
     private fun extractSongMeta(rawTitle: String, fallbackAuthor: String): Pair<String, String> {
         val cleaned = rawTitle
-            .replace(Regex("[【\\[(（][^】\\])）]*?(KTV|ktv|伴奏|纯伴奏|原唱|歌词|高清|MV|mv|消音|完整版|无损|动态歌词|立体声|卡拉OK|4K|1080P)[^】\\])）]*?[】\\])）]"), "")
-            .replace(Regex("(?i)(KTV版?|纯伴奏|伴奏版|伴奏|高清MV|官方MV|MV|原唱|动态歌词|滚动歌词|纯享版|完整版|无水印)"), "")
-            .replace(Regex("\\s+"), " ")
+            .replace(BRACKET_NOISE_REGEX, "")
+            .replace(WORD_NOISE_REGEX, "")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim(' ', '-', '—', '_', '|', '/', '《', '》')
 
-        val guillemet = Regex("《([^》]+)》").find(rawTitle)
+        val guillemet = GUILLEMET_REGEX.find(rawTitle)
         if (guillemet != null) {
             val songName = guillemet.groupValues[1].trim()
             val before = cleaned.substringBefore("《").trim(' ', '-', '—', '_', '|', ':')
@@ -839,8 +850,7 @@ class BilibiliApi(
             return songName to artist
         }
 
-        val sepRegex = Regex("\\s*[-—–_|/]\\s*")
-        val parts = cleaned.split(sepRegex).map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = cleaned.split(SEP_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
         return when {
             parts.size >= 2 -> {
                 val a = parts[0]

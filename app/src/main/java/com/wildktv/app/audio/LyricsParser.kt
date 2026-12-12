@@ -80,6 +80,27 @@ object LyricsParser {
     }
 
     /**
+     * O(log N) binary search for the active lyric line index at [positionMs].
+     * Returns -1 if [lyrics] is empty or [positionMs] is before the first line.
+     */
+    fun findActiveLineIndex(lyrics: List<LyricLine>, positionMs: Long): Int {
+        if (lyrics.isEmpty()) return -1
+        var lo = 0
+        var hi = lyrics.size - 1
+        var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (lyrics[mid].startMs <= positionMs) {
+                ans = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return ans
+    }
+
+    /**
      * Computes 0f..1f horizontal color-wipe progress for a given line at [positionMs].
      */
     fun lineProgress(line: LyricLine, positionMs: Long): Float {

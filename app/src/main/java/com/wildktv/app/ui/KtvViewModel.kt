@@ -3,7 +3,9 @@ package com.wildktv.app.ui
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.annotation.OptIn
@@ -19,6 +21,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -83,7 +86,6 @@ data class NowPlayingUi(
     val hasAiBacking: Boolean = false,
     val isPlaying: Boolean = false,
     val isLoading: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val vocalMode: VocalMode = VocalMode.ORIGINAL,
     val keyShift: Int = 0,               // -4 .. +4 semitones
@@ -158,6 +160,12 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     private val _nowPlaying = MutableStateFlow(NowPlayingUi())
     val nowPlaying: StateFlow<NowPlayingUi> = _nowPlaying.asStateFlow()
+
+    // Isolated 10Hz playback clock so only progress bar & active lyrics recompose during playback
+    private val _playbackPositionMs = MutableStateFlow(0L)
+    val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val _scoringMode = MutableStateFlow(ScoringMode.AMBIENT_MIC)
     val scoringMode: StateFlow<ScoringMode> = _scoringMode.asStateFlow()
@@ -240,8 +248,18 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             }
         }
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000, // minBufferMs (leaner RAM on 32-bit TV vs 50s default)
+                30_000, // maxBufferMs
+                1_000,  // bufferForPlaybackMs (faster song start)
+                2_000   // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+
         player = ExoPlayer.Builder(application, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .build()
 
         player.addListener(object : Player.Listener {
@@ -277,50 +295,51 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             }
         })
 
-        // Start hotspot HTTP server automatically so QR code is ready anytime
+        // Start hotspot HTTP server & startup scans asynchronously off the Main Thread
+        // (USB scan is triggered cleanly by MainActivity.onResume() to avoid duplicate startup scans)
         startHttpServer()
         refreshCacheSize()
         refreshNetworkStatus()
-        refreshUsbStorage(announce = false)
+        registerNetworkCallback()
         viewModelScope.launch { bilibiliApi.refreshAccountProfile() }
 
         // High-frequency playback + lyrics + scoring heartbeat (100ms)
+        // Updates isolated _playbackPositionMs so the rest of the UI stays at 0Hz recomposition!
         viewModelScope.launch {
             while (isActive) {
                 if (player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.coerceAtLeast(0L)
-                    _nowPlaying.update { it.copy(positionMs = pos, durationMs = dur) }
-
-                    // Feed lyric context to scoring engine
+                    _playbackPositionMs.value = pos
                     val np = _nowPlaying.value
-                    val adjPos = pos + np.lyricsOffsetMs
-                    if (np.lyrics.isNotEmpty()) {
-                        val activeIdx = np.lyrics.indexOfLast { adjPos >= it.startMs }
-                        val activeLine = np.lyrics.getOrNull(activeIdx)
-                        val inPhrase = activeLine != null && adjPos in activeLine.startMs..activeLine.endMs
-                        scoringEngine.updateLyricContext(inPhrase, activeIdx)
-                    } else {
-                        // Even for baked-in KTV videos without separate LRC, assume active singing after 10s intro
-                        val inSong = pos > 10_000L && (dur == 0L || pos < dur - 8_000L)
-                        scoringEngine.updateLyricContext(inSong, (pos / 6000L).toInt())
+                    if (dur > 0L && dur != np.durationMs) {
+                        _nowPlaying.update { it.copy(durationMs = dur) }
+                    }
+
+                    // Feed lyric context to scoring engine (O(log N) binary search)
+                    if (_scoringMode.value != ScoringMode.OFF) {
+                        val adjPos = pos + np.lyricsOffsetMs
+                        if (np.lyrics.isNotEmpty()) {
+                            val activeIdx = LyricsParser.findActiveLineIndex(np.lyrics, adjPos)
+                            val activeLine = np.lyrics.getOrNull(activeIdx)
+                            val inPhrase = activeLine != null && adjPos in activeLine.startMs..activeLine.endMs
+                            scoringEngine.updateLyricContext(inPhrase, activeIdx)
+                        } else {
+                            // Even for baked-in KTV videos without separate LRC, assume active singing after 10s intro
+                            val inSong = pos > 10_000L && (dur == 0L || pos < dur - 8_000L)
+                            scoringEngine.updateLyricContext(inSong, (pos / 6000L).toInt())
+                        }
                     }
                 }
-                // Prune old danmaku (> 9s)
-                val now = System.currentTimeMillis()
-                if (_danmakuList.value.any { now - it.createdAt > 9000L }) {
-                    _danmakuList.update { list -> list.filter { now - it.createdAt <= 9000L } }
+                // Prune old danmaku (> 9s) only when non-empty
+                val currentDanmaku = _danmakuList.value
+                if (currentDanmaku.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    if (currentDanmaku.any { now - it.createdAt > 9000L }) {
+                        _danmakuList.update { list -> list.filter { now - it.createdAt <= 9000L } }
+                    }
                 }
                 delay(100)
-            }
-        }
-
-        // Periodic network & cache check (every 5s)
-        viewModelScope.launch {
-            while (isActive) {
-                refreshNetworkStatus()
-                refreshCacheSize()
-                delay(5000)
             }
         }
     }
@@ -433,6 +452,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                         scoringEngine.stopSession()
                         currentSongEntity = null
                         _isFullScreenPlayer.value = false
+                        _playbackPositionMs.value = 0L
                         _nowPlaying.update {
                             it.copy(
                                 songId = "",
@@ -440,7 +460,6 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                                 artist = "",
                                 isPlaying = false,
                                 isLoading = false,
-                                positionMs = 0L,
                                 durationMs = 0L,
                                 lyrics = emptyList()
                             )
@@ -819,22 +838,20 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                     list.filter { it.id != currentId } + list.filter { it.id == currentId }
                 } else list
             }
-            dao.clearQueue()
             val basePos = System.currentTimeMillis()
-            shuffled.forEachIndexed { idx, song ->
-                dao.insertQueueItem(
-                    QueueItemEntity(
-                        songId = song.id,
-                        title = song.title,
-                        artist = song.artist,
-                        coverUrl = song.localCoverPath ?: song.coverUrl,
-                        durationSec = song.durationSec,
-                        sourceBvid = song.sourceBvid,
-                        orderedBy = "随机循环",
-                        position = basePos + idx
-                    )
+            val queueItems = shuffled.mapIndexed { idx, song ->
+                QueueItemEntity(
+                    songId = song.id,
+                    title = song.title,
+                    artist = song.artist,
+                    coverUrl = song.localCoverPath ?: song.coverUrl,
+                    durationSec = song.durationSec,
+                    sourceBvid = song.sourceBvid,
+                    orderedBy = "随机循环",
+                    position = basePos + idx
                 )
             }
+            dao.replaceQueue(queueItems)
             _isLoopEnabled.value = true
             showToast("已开启离线随机循环（共 ${shuffled.size} 首）")
             if (_nowPlaying.value.songId.isBlank()) {
@@ -863,6 +880,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 currentSongEntity = null
                 currentQueueId = null
                 _isFullScreenPlayer.value = false
+                _playbackPositionMs.value = 0L
                 _nowPlaying.update {
                     it.copy(
                         songId = "",
@@ -870,7 +888,6 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                         artist = "",
                         isPlaying = false,
                         isLoading = false,
-                        positionMs = 0L,
                         durationMs = 0L,
                         lyrics = emptyList()
                     )
@@ -919,14 +936,18 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         currentSongEntity = latestSong
         _scoreSummary.value = null
 
-        val localFile = latestSong.localVideoPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0 }
-        val backingFile = latestSong.localBackingPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 44 }
+        val (localFile, backingFile) = withContext(Dispatchers.IO) {
+            val lf = latestSong.localVideoPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0 }
+            val bf = latestSong.localBackingPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 44 }
+            lf to bf
+        }
         val isOffline = localFile != null
         val hasAiBacking = isOffline && backingFile != null
 
         // Default to ORIGINAL vocal and lyrics overlay OFF when entering playback
         val defaultVocal = VocalMode.ORIGINAL
         app.audioProcessor.vocalMode = VocalMode.ORIGINAL
+        _playbackPositionMs.value = 0L
 
         _nowPlaying.value = NowPlayingUi(
             songId = latestSong.id,
@@ -1139,6 +1160,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     fun replayCurrent() {
         val cur = currentSongEntity ?: return
+        _playbackPositionMs.value = 0L
         player.seekTo(0L)
         player.play()
         scoringEngine.startSession(_scoringMode.value, _hasMicPermission.value)
@@ -1146,7 +1168,9 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     }
 
     fun seekTo(ms: Long) {
-        player.seekTo(ms.coerceAtLeast(0L))
+        val target = ms.coerceAtLeast(0L)
+        _playbackPositionMs.value = target
+        player.seekTo(target)
     }
 
     fun cycleVocalMode() {
@@ -1303,15 +1327,20 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     // --- Hotspot HTTP Server ---
     fun startHttpServer() {
-        val ok = httpServer.start()
-        _isServerRunning.value = ok
-        refreshHostIps()
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = httpServer.start()
+            _isServerRunning.value = ok
+            val ips = httpServer.detectHostIps()
+            _hostUrls.value = ips.map { "http://$it:${httpServer.port}" }
+        }
     }
 
     fun toggleHttpServer() {
         if (httpServer.isRunning) {
-            httpServer.stop()
-            _isServerRunning.value = false
+            viewModelScope.launch(Dispatchers.IO) {
+                httpServer.stop()
+                _isServerRunning.value = false
+            }
             showToast("已关闭手机扫码点歌服务")
         } else {
             startHttpServer()
@@ -1320,8 +1349,10 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     }
 
     fun refreshHostIps() {
-        val ips = httpServer.detectHostIps()
-        _hostUrls.value = ips.map { "http://$it:${httpServer.port}" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ips = httpServer.detectHostIps()
+            _hostUrls.value = ips.map { "http://$it:${httpServer.port}" }
+        }
     }
 
     fun generateQr(url: String) = httpServer.generateQrBitmap(url)
@@ -1404,7 +1435,34 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     }
 
     private fun refreshCacheSize() {
-        _cacheSizeMb.value = downloader.totalCacheSizeBytes() / (1024f * 1024f)
+        viewModelScope.launch(Dispatchers.IO) {
+            _cacheSizeMb.value = downloader.totalCacheSizeBytes() / (1024f * 1024f)
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    refreshNetworkStatus()
+                    refreshHostIps()
+                }
+
+                override fun onLost(network: Network) {
+                    refreshNetworkStatus()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    refreshNetworkStatus()
+                }
+            }
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(req, cb)
+            networkCallback = cb
+        }
     }
 
     private fun refreshNetworkStatus() {
@@ -1419,6 +1477,13 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     override fun onCleared() {
         super.onCleared()
+        networkCallback?.let { cb ->
+            runCatching {
+                val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            }
+        }
+        networkCallback = null
         scoringEngine.stopSession()
         httpServer.stop()
         player.release()

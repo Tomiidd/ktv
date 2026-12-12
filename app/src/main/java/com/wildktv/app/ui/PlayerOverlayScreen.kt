@@ -1,7 +1,6 @@
 package com.wildktv.app.ui
 
 import android.graphics.Bitmap
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -61,14 +60,16 @@ import com.wildktv.app.data.ScoringMode
 import com.wildktv.app.data.VocalMode
 import com.wildktv.app.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun PlayerOverlayScreen(
     player: ExoPlayer,
     nowPlaying: NowPlayingUi,
+    playbackPositionMsFlow: StateFlow<Long>,
     upcomingQueue: List<QueueItemEntity>,
     isLoopEnabled: Boolean,
-    liveScoring: LiveScoringState,
+    liveScoringFlow: StateFlow<LiveScoringState>,
     scoringMode: ScoringMode,
     aiState: AiSeparationState?,
     danmakuList: List<DanmakuMessage>,
@@ -95,7 +96,7 @@ fun PlayerOverlayScreen(
     var lyricQueryInput by remember(nowPlaying.songId) {
         mutableStateOf(com.wildktv.app.network.LyricsApi.cleanForLyrics(nowPlaying.title))
     }
-    val qrBitmap = remember(qrUrl) { qrUrl?.let { generateQr(it) } }
+    val qrImageBitmap = remember(qrUrl) { qrUrl?.let { generateQr(it)?.asImageBitmap() } }
 
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -128,7 +129,6 @@ fun PlayerOverlayScreen(
 
     // Handles phone swipe-back gestures and fallback Back dispatch
     BackHandler(enabled = true) {
-        Log.d("WildKTV_Key", "BackHandler fired: showControls=$showControls")
         handleBackAction()
     }
 
@@ -167,7 +167,6 @@ fun PlayerOverlayScreen(
                 if (k == Key.Back || k == Key.Escape) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         if (keyEvent.nativeKeyEvent.repeatCount == 0) {
-                            Log.d("WildKTV_Key", "onPreviewKeyEvent Back/Escape KeyDown: showControls=$showControls isBottom=$isBottomBarFocused")
                             consumedBackKeyDown = true
                             handleBackAction()
                         }
@@ -390,9 +389,9 @@ fun PlayerOverlayScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (scoringMode != ScoringMode.OFF) {
-                    LiveScoringHud(liveScoring = liveScoring)
+                    LiveScoringHud(liveScoringFlow = liveScoringFlow)
                 }
-                if (qrBitmap != null) {
+                if (qrImageBitmap != null) {
                     Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
@@ -409,7 +408,7 @@ fun PlayerOverlayScreen(
                                 .padding(4.dp)
                         ) {
                             Image(
-                                bitmap = qrBitmap.asImageBitmap(),
+                                bitmap = qrImageBitmap,
                                 contentDescription = "扫码点歌",
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -459,7 +458,8 @@ fun PlayerOverlayScreen(
             if (nowPlaying.lyrics.isNotEmpty()) {
                 KtvDualLineLyrics(
                     lyrics = nowPlaying.lyrics,
-                    positionMs = nowPlaying.positionMs + nowPlaying.lyricsOffsetMs,
+                    playbackPositionMsFlow = playbackPositionMsFlow,
+                    lyricsOffsetMs = nowPlaying.lyricsOffsetMs,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = if (showControls) 108.dp else 28.dp, start = 40.dp, end = 40.dp)
@@ -502,33 +502,13 @@ fun PlayerOverlayScreen(
                     )
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
-                // Progress slider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(formatMs(nowPlaying.positionMs), color = Color.White, fontSize = 11.sp)
-                    Slider(
-                        value = if (nowPlaying.durationMs > 0) {
-                            (nowPlaying.positionMs.toFloat() / nowPlaying.durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else 0f,
-                        onValueChange = { frac ->
-                            lastTouchTime = System.currentTimeMillis()
-                            if (nowPlaying.durationMs > 0) onSeek((frac * nowPlaying.durationMs).toLong())
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(22.dp)
-                            .focusProperties { canFocus = false },
-                        colors = SliderDefaults.colors(
-                            thumbColor = KtvNeonPink,
-                            activeTrackColor = KtvNeonPink,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                        )
-                    )
-                    Text(formatMs(nowPlaying.durationMs), color = KtvTextSecondary, fontSize = 11.sp)
-                }
+                // Progress slider (isolated recomposition scope for 10Hz position updates)
+                PlayerProgressRow(
+                    playbackPositionMsFlow = playbackPositionMsFlow,
+                    durationMs = nowPlaying.durationMs,
+                    onTouch = { lastTouchTime = System.currentTimeMillis() },
+                    onSeek = onSeek
+                )
 
                 Spacer(Modifier.height(4.dp))
 
@@ -698,7 +678,44 @@ fun PlayerOverlayScreen(
 }
 
 @Composable
-private fun LiveScoringHud(liveScoring: LiveScoringState) {
+private fun PlayerProgressRow(
+    playbackPositionMsFlow: StateFlow<Long>,
+    durationMs: Long,
+    onTouch: () -> Unit,
+    onSeek: (Long) -> Unit
+) {
+    val positionMs by playbackPositionMsFlow.collectAsState()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(formatMs(positionMs), color = Color.White, fontSize = 11.sp)
+        Slider(
+            value = if (durationMs > 0) {
+                (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            } else 0f,
+            onValueChange = { frac ->
+                onTouch()
+                if (durationMs > 0) onSeek((frac * durationMs).toLong())
+            },
+            modifier = Modifier
+                .weight(1f)
+                .height(22.dp)
+                .focusProperties { canFocus = false },
+            colors = SliderDefaults.colors(
+                thumbColor = KtvNeonPink,
+                activeTrackColor = KtvNeonPink,
+                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+            )
+        )
+        Text(formatMs(durationMs), color = KtvTextSecondary, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun LiveScoringHud(liveScoringFlow: StateFlow<LiveScoringState>) {
+    val liveScoring by liveScoringFlow.collectAsState()
     val animLevel by animateFloatAsState(targetValue = liveScoring.vocalLevel, label = "lvl")
     val animPitch by animateFloatAsState(targetValue = liveScoring.pitchAccuracy, label = "pitch")
 
@@ -791,11 +808,14 @@ private fun LiveScoringHud(liveScoring: LiveScoringState) {
 @Composable
 private fun KtvDualLineLyrics(
     lyrics: List<LyricLine>,
-    positionMs: Long,
+    playbackPositionMsFlow: StateFlow<Long>,
+    lyricsOffsetMs: Long,
     modifier: Modifier = Modifier
 ) {
+    val rawPosMs by playbackPositionMsFlow.collectAsState()
+    val positionMs = rawPosMs + lyricsOffsetMs
     val activeIdx = remember(lyrics, positionMs) {
-        lyrics.indexOfLast { positionMs >= it.startMs }.coerceAtLeast(0)
+        LyricsParser.findActiveLineIndex(lyrics, positionMs).coerceAtLeast(0)
     }
     val currentLine = lyrics.getOrNull(activeIdx) ?: return
     val nextLine = lyrics.getOrNull(activeIdx + 1)
@@ -826,7 +846,7 @@ private fun KtvDualLineLyrics(
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                     WipingLyricText(
                         text = topLine.text,
-                        progress = topProgress,
+                        progressProvider = { topProgress },
                         isActive = activeIdx % 2 == 0,
                         baseSp = if (activeIdx % 2 == 0) baseActiveSp else baseInactiveSp,
                         availableWidthDp = availWidthDp
@@ -837,7 +857,7 @@ private fun KtvDualLineLyrics(
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                     WipingLyricText(
                         text = bottomLine.text,
-                        progress = bottomProgress,
+                        progressProvider = { bottomProgress },
                         isActive = activeIdx % 2 == 1,
                         baseSp = if (activeIdx % 2 == 1) baseActiveSp else baseInactiveSp,
                         availableWidthDp = availWidthDp
@@ -851,7 +871,7 @@ private fun KtvDualLineLyrics(
 @Composable
 private fun WipingLyricText(
     text: String,
-    progress: Float,
+    progressProvider: () -> Float,
     isActive: Boolean,
     baseSp: Float,
     availableWidthDp: Float
@@ -862,7 +882,6 @@ private fun WipingLyricText(
     }
     val fitSp = (availableWidthDp * 0.94f) / visualUnits
     val fontSize = minOf(baseSp, fitSp).coerceAtLeast(16f).sp
-    val clamped = progress.coerceIn(0f, 1f)
     val lyricShadow = remember {
         Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(2f, 2f), blurRadius = 6f)
     }
@@ -877,8 +896,8 @@ private fun WipingLyricText(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        // Pixel-perfect horizontal color-wiping overlay
-        if (isActive && clamped > 0f) {
+        // Pixel-perfect horizontal color-wiping overlay (reads progress in Draw phase only)
+        if (isActive) {
             Text(
                 text = text,
                 color = KtvNeonCyan,
@@ -888,8 +907,11 @@ private fun WipingLyricText(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawWithContent {
-                    clipRect(right = size.width * clamped) {
-                        this@drawWithContent.drawContent()
+                    val clamped = progressProvider().coerceIn(0f, 1f)
+                    if (clamped > 0f) {
+                        clipRect(right = size.width * clamped) {
+                            this@drawWithContent.drawContent()
+                        }
                     }
                 }
             )

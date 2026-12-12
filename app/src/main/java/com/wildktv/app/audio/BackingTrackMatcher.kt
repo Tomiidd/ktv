@@ -308,6 +308,9 @@ class BackingTrackMatcher(
             var prevR = 0f
             var hasPrev = false
             val outBlock = ByteBuffer.allocate(16384 * 4).order(ByteOrder.LITTLE_ENDIAN)
+            val directCopyBuf = ByteArray(64 * 1024)
+            var curL = FloatArray(4096)
+            var curR = FloatArray(4096)
 
             BufferedOutputStream(FileOutputStream(outPcmFile), 64 * 1024).use { pcmOut ->
                 try {
@@ -348,7 +351,17 @@ class BackingTrackMatcher(
                                     val frames = shortBuf.remaining() / ch
 
                                     if (frames > 0) {
-                                        if (sampleRate == TARGET_SR) {
+                                        if (sampleRate == TARGET_SR && ch == 2) {
+                                            // Fast path: bulk copy stereo 44.1kHz PCM directly without per-sample loop
+                                            var bytesLeft = frames * 4
+                                            while (bytesLeft > 0) {
+                                                val chunk = minOf(directCopyBuf.size, bytesLeft)
+                                                outBuf.get(directCopyBuf, 0, chunk)
+                                                pcmOut.write(directCopyBuf, 0, chunk)
+                                                bytesLeft -= chunk
+                                            }
+                                            totalOutFrames += frames
+                                        } else if (sampleRate == TARGET_SR) {
                                             var idx = 0
                                             while (idx < frames) {
                                                 val batch = minOf(16384, frames - idx)
@@ -371,8 +384,10 @@ class BackingTrackMatcher(
                                                 totalOutFrames += batch
                                             }
                                         } else {
-                                            val curL = FloatArray(frames)
-                                            val curR = FloatArray(frames)
+                                            if (curL.size < frames) {
+                                                curL = FloatArray(frames)
+                                                curR = FloatArray(frames)
+                                            }
                                             if (ch == 1) {
                                                 for (k in 0 until frames) {
                                                     val v = shortBuf.get().toFloat()

@@ -392,9 +392,13 @@ private fun LocalSongCard(
     onAiSeparate: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val coverModel: Any? = song.localCoverPath?.let { File(it) }?.takeIf { it.exists() }
-        ?: song.coverUrl.takeIf { it.isNotBlank() }
-    val hasAiBacking = !song.localBackingPath.isNullOrBlank() && File(song.localBackingPath).exists()
+    // Avoid synchronous File.exists() USB stat() syscalls on Main Thread while scrolling;
+    // passing the model directly lets Coil AsyncImage downsample to exact card pixel constraints.
+    val coverModel: Any? = remember(song.localCoverPath, song.coverUrl) {
+        song.localCoverPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            ?: song.coverUrl.takeIf { it.isNotBlank() }
+    }
+    val hasAiBacking = !song.localBackingPath.isNullOrBlank()
 
     Row(
         modifier = Modifier

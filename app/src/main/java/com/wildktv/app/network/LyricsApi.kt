@@ -17,17 +17,17 @@ class LyricsApi(
 ) {
     companion object {
         private const val TAG = "WildKTV_Lyrics"
+        private val PUNCT_REGEX = Regex("[【】\\[\\]()（）《》「」『』<>|｜/\\\\—–\\-_·•:：,，!！?？~～]")
+        private val NOISE_TAG_REGEX = Regex(
+            "(?i)(ktv版?|纯?伴奏版?|消音版?|高清mv|官方mv|mv|原唱|原版|完整版|无水印|动态歌词|滚动歌词|带歌词|纯享版|立体声|无损|卡拉ok|4k|1080p|60fps|男女对唱|合唱版|降调版|升调版|歌词版|字幕版|字幕|高音质|hd)"
+        )
+        private val MULTI_SPACE_REGEX = Regex("\\s+")
 
         fun cleanForLyrics(raw: String): String {
             return raw
-                .replace(Regex("[【】\\[\\]()（）《》「」『』<>|｜/\\\\—–\\-_·•:：,，!！?？~～]"), " ")
-                .replace(
-                    Regex(
-                        "(?i)(ktv版?|纯?伴奏版?|消音版?|高清mv|官方mv|mv|原唱|原版|完整版|无水印|动态歌词|滚动歌词|带歌词|纯享版|立体声|无损|卡拉ok|4k|1080p|60fps|男女对唱|合唱版|降调版|升调版|歌词版|字幕版|字幕|高音质|hd)"
-                    ),
-                    " "
-                )
-                .replace(Regex("\\s+"), " ")
+                .replace(PUNCT_REGEX, " ")
+                .replace(NOISE_TAG_REGEX, " ")
+                .replace(MULTI_SPACE_REGEX, " ")
                 .trim()
         }
     }

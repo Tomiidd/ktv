@@ -19,7 +19,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.util.LinkedHashMap
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -121,26 +123,44 @@ class KtvHttpServer(
         return ips.distinct()
     }
 
-    fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? = runCatching {
-        val hints = mapOf(
-            EncodeHintType.CHARACTER_SET to "UTF-8",
-            EncodeHintType.MARGIN to 1
-        )
-        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        for (y in 0 until sizePx) {
-            for (x in 0 until sizePx) {
-                bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
-            }
+    private val qrCache = object : LinkedHashMap<String, Bitmap>(6, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 4
+    }
+
+    fun generateQrBitmap(content: String, sizePx: Int = 512): Bitmap? {
+        val cacheKey = "$sizePx:$content"
+        synchronized(qrCache) {
+            qrCache[cacheKey]?.let { if (!it.isRecycled) return it }
         }
-        bmp
-    }.getOrNull()
+        val bmp = runCatching {
+            val hints = mapOf(
+                EncodeHintType.CHARACTER_SET to "UTF-8",
+                EncodeHintType.MARGIN to 1
+            )
+            val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+            val pixels = IntArray(sizePx * sizePx)
+            var idx = 0
+            for (y in 0 until sizePx) {
+                for (x in 0 until sizePx) {
+                    pixels[idx++] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
+                }
+            }
+            Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565).apply {
+                setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+            }
+        }.getOrNull() ?: return null
+
+        synchronized(qrCache) {
+            qrCache[cacheKey] = bmp
+        }
+        return bmp
+    }
 
     private suspend fun handleClient(socket: Socket) {
         socket.use { s ->
             s.soTimeout = 10000
-            val input = BufferedInputStream(s.getInputStream())
-            val out = s.getOutputStream()
+            val input = BufferedInputStream(s.getInputStream(), 8192)
+            val out = BufferedOutputStream(s.getOutputStream(), 16384)
 
             val requestLine = readLineCrLf(input) ?: return
             val parts = requestLine.split(" ")
@@ -175,7 +195,7 @@ class KtvHttpServer(
             try {
                 when {
                     method == "GET" && (path == "/" || path == "/index.html") -> {
-                        writeResponse(out, 200, "text/html; charset=utf-8", MOBILE_WEB_HTML)
+                        writeResponseBytes(out, 200, "text/html; charset=utf-8", MOBILE_WEB_HTML_BYTES)
                     }
                     method == "GET" && path == "/api/state" -> {
                         val json = bridge.getNowPlayingJson()
@@ -327,7 +347,15 @@ class KtvHttpServer(
         contentType: String,
         body: String
     ) {
-        val bytes = body.toByteArray(StandardCharsets.UTF_8)
+        writeResponseBytes(out, status, contentType, body.toByteArray(StandardCharsets.UTF_8))
+    }
+
+    private fun writeResponseBytes(
+        out: java.io.OutputStream,
+        status: Int,
+        contentType: String,
+        bytes: ByteArray
+    ) {
         val statusText = when (status) {
             200 -> "OK"
             404 -> "Not Found"
@@ -344,12 +372,13 @@ class KtvHttpServer(
     }
 
     companion object {
-        private val MOBILE_WEB_HTML: String by lazy {
-            KtvHttpServer::class.java
+        private val MOBILE_WEB_HTML_BYTES: ByteArray by lazy {
+            val html = KtvHttpServer::class.java
                 .getResourceAsStream("/wildktv_remote.html")
                 ?.bufferedReader(StandardCharsets.UTF_8)
                 ?.use { it.readText() }
                 ?: "<html><body><h1>WildKTV Remote</h1></body></html>"
+            html.toByteArray(StandardCharsets.UTF_8)
         }
     }
 }

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -139,6 +140,9 @@ class ScoringEngine {
 
             val pcm = ShortArray(frameSize)
             val floats = FloatArray(frameSize)
+            val yinMaxTau = (sampleRate / 82).coerceAtMost(frameSize / 2 - 1)
+            val yinDiff = FloatArray(yinMaxTau + 1)
+            val yinCmnd = FloatArray(yinMaxTau + 1)
 
             try {
                 recorder.startRecording()
@@ -169,7 +173,7 @@ class ScoringEngine {
 
                     val isVoiced = rms > threshold
                     val yinThreshold = if (mode == ScoringMode.LINE_IN) 0.16f else 0.28f
-                    val hz = if (isVoiced) detectPitchYin(floats, read, sampleRate, yinThreshold) else 0f
+                    val hz = if (isVoiced) detectPitchYin(floats, read, sampleRate, yinThreshold, yinDiff, yinCmnd) else 0f
 
                     var noteStr = "--"
                     var framePitchScore = 0.0
@@ -352,13 +356,20 @@ class ScoringEngine {
     /**
      * Lightweight YIN fundamental frequency estimator (82Hz - 980Hz vocal range).
      */
-    private fun detectPitchYin(buffer: FloatArray, size: Int, sampleRate: Int, threshold: Float): Float {
+    private fun detectPitchYin(
+        buffer: FloatArray,
+        size: Int,
+        sampleRate: Int,
+        threshold: Float,
+        diff: FloatArray,
+        cmnd: FloatArray
+    ): Float {
         val half = size / 2
         val minTau = (sampleRate / 980).coerceAtLeast(12)
-        val maxTau = (sampleRate / 82).coerceAtMost(half - 1)
+        val maxTau = (sampleRate / 82).coerceAtMost(half - 1).coerceAtMost(diff.size - 1)
         if (maxTau <= minTau) return 0f
 
-        val diff = FloatArray(maxTau + 1)
+        for (tau in 0 until minTau) diff[tau] = 0f
         for (tau in minTau..maxTau) {
             var sum = 0f
             for (i in 0 until half) {
@@ -369,7 +380,6 @@ class ScoringEngine {
         }
 
         // Cumulative mean normalized difference
-        val cmnd = FloatArray(maxTau + 1)
         var runningSum = 0f
         var bestTau = -1
         for (tau in 1..maxTau) {
@@ -429,7 +439,7 @@ class ScoringEngine {
                     .build()
                 track.write(pcm, 0, pcm.size)
                 track.play()
-                Thread.sleep(1050)
+                delay(1050)
                 track.stop()
                 track.release()
             }

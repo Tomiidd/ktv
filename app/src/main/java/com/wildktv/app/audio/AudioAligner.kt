@@ -1,7 +1,10 @@
 package com.wildktv.app.audio
 
+import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -169,17 +172,19 @@ object AudioAligner {
 
         val bytesPerStep = COARSE_HOP * 4
         val buf = ByteArray(bytesPerStep)
+        val invScale = 0.5f / 32768f
 
-        RandomAccessFile(pcmFile, "r").use { raf ->
+        DataInputStream(BufferedInputStream(FileInputStream(pcmFile), 64 * 1024)).use { dis ->
             for (s in 0 until numSteps) {
-                raf.readFully(buf, 0, bytesPerStep)
-                val bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
+                dis.readFully(buf, 0, bytesPerStep)
                 var sumBass = 0.0
                 var sumFull = 0.0
+                var off = 0
                 for (k in 0 until COARSE_HOP) {
-                    val l = bb.short / 32768f
-                    val r = bb.short / 32768f
-                    val mono = (l + r) * 0.5f
+                    val l = ((buf[off].toInt() and 0xFF) or (buf[off + 1].toInt() shl 8)).toShort()
+                    val r = ((buf[off + 2].toInt() and 0xFF) or (buf[off + 3].toInt() shl 8)).toShort()
+                    off += 4
+                    val mono = (l + r) * invScale
                     lpState += lpAlpha * (mono - lpState)
                     sumBass += lpState * lpState
                     sumFull += mono * mono
@@ -261,19 +266,26 @@ object AudioAligner {
         val lpAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * 220.0 / SR)).toFloat()
         var lp = 0f
         val buf = ByteArray(FINE_HOP * 4)
+        val invScale = 0.5f / 32768f
 
-        RandomAccessFile(pcmFile, "r").use { raf ->
-            raf.seek(startFrame.toLong() * 4L)
-            for (m in 0 until numMs) {
-                raf.readFully(buf, 0, buf.size)
-                val bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
-                var sq = 0.0
-                for (k in 0 until FINE_HOP) {
-                    val mono = (bb.short + bb.short) * (0.5f / 32768f)
-                    lp += lpAlpha * (mono - lp)
-                    sq += lp * lp
+        FileInputStream(pcmFile).use { fis ->
+            val skipTarget = startFrame.toLong() * 4L
+            if (skipTarget > 0L) fis.channel.position(skipTarget)
+            DataInputStream(BufferedInputStream(fis, 64 * 1024)).use { dis ->
+                for (m in 0 until numMs) {
+                    dis.readFully(buf, 0, buf.size)
+                    var sq = 0.0
+                    var off = 0
+                    for (k in 0 until FINE_HOP) {
+                        val l = ((buf[off].toInt() and 0xFF) or (buf[off + 1].toInt() shl 8)).toShort()
+                        val r = ((buf[off + 2].toInt() and 0xFF) or (buf[off + 3].toInt() shl 8)).toShort()
+                        off += 4
+                        val mono = (l + r) * invScale
+                        lp += lpAlpha * (mono - lp)
+                        sq += lp * lp
+                    }
+                    out[m] = sqrt(sq / FINE_HOP).toFloat()
                 }
-                out[m] = sqrt(sq / FINE_HOP).toFloat()
             }
         }
         return out

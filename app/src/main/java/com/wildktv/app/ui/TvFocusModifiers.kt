@@ -65,14 +65,15 @@ fun Modifier.tvFocusable(
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused && enabled) focusedScale else 1f,
         label = "tvFocusScale"
     )
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            val s = scaleState.value
+            scaleX = s
+            scaleY = s
         }
         .onFocusChanged { state ->
             isFocused = state.isFocused
@@ -100,7 +101,7 @@ fun TvFocusIconButton(
     content: @Composable () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.12f else 1f,
         label = "tvIconScale"
     )
@@ -108,8 +109,9 @@ fun TvFocusIconButton(
         modifier = modifier
             .size(size)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .clip(CircleShape)
             .background(if (isFocused) KtvGold.copy(alpha = 0.22f) else Color.Transparent)

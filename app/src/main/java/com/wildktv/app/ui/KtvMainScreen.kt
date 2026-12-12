@@ -63,7 +63,6 @@ fun KtvMainScreen(
     val topScores by vm.topScores.collectAsState()
     val activeDownloads by vm.activeDownloads.collectAsState()
     val aiSeparationState by vm.aiSeparationState.collectAsState()
-    val liveScoring by vm.liveScoring.collectAsState()
     val scoringMode by vm.scoringMode.collectAsState()
     val hasMicPermission by vm.hasMicPermission.collectAsState()
     val searchQuery by vm.searchQuery.collectAsState()
@@ -82,12 +81,15 @@ fun KtvMainScreen(
     val isOnline by vm.isOnline.collectAsState()
     val cacheSizeMb by vm.cacheSizeMb.collectAsState()
 
-    val downloadedIds = buildSet {
-        offlineSongs.forEach { s ->
-            add(s.id)
-            s.sourceBvid?.takeIf { it.isNotBlank() }?.let { add("bili_$it") }
+    val downloadedIds = remember(offlineSongs) {
+        buildSet {
+            offlineSongs.forEach { s ->
+                add(s.id)
+                s.sourceBvid?.takeIf { it.isNotBlank() }?.let { add("bili_$it") }
+            }
         }
     }
+    val upcomingQueue = remember(queue) { queue.take(5) }
 
     val showFullScreenOverlay = isFullScreen && nowPlaying.songId.isNotBlank()
     val localTabFocusRequester = remember { FocusRequester() }
@@ -411,9 +413,10 @@ fun KtvMainScreen(
             PlayerOverlayScreen(
                 player = vm.player,
                 nowPlaying = nowPlaying,
-                upcomingQueue = queue.take(5),
+                playbackPositionMsFlow = vm.playbackPositionMs,
+                upcomingQueue = upcomingQueue,
                 isLoopEnabled = isLoopEnabled,
-                liveScoring = liveScoring,
+                liveScoringFlow = vm.liveScoring,
                 scoringMode = scoringMode,
                 aiState = aiSeparationState,
                 danmakuList = danmakuList,

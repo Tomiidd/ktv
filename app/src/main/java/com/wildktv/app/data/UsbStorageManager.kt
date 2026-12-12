@@ -31,14 +31,17 @@ import java.io.FileOutputStream
 object PortableLibraryHelper {
     const val USB_LIBRARY_FOLDER = "WildKTV"
     private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v", "ts", "flv", "avi")
+    private val SAFE_KEY_REGEX = Regex("[^a-zA-Z0-9_-]")
+    private val DEDUP_STRIP_REGEX = Regex("[\\s\\p{Punct}【】（）《》「」·—_-]+")
+    private val BVID_REGEX = Regex("BV[0-9A-Za-z]{10}")
 
     fun safeKeyForId(id: String): String {
-        return id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return id.replace(SAFE_KEY_REGEX, "_")
     }
 
     fun normalizeDedupKey(title: String, artist: String): String {
-        val normTitle = title.lowercase().replace(Regex("[\\s\\p{Punct}【】（）《》「」·—_-]+"), "")
-        val normArtist = artist.lowercase().replace(Regex("[\\s\\p{Punct}【】（）《》「」·—_-]+"), "")
+        val normTitle = title.lowercase().replace(DEDUP_STRIP_REGEX, "")
+        val normArtist = artist.lowercase().replace(DEDUP_STRIP_REGEX, "")
         return if (normArtist.isBlank() || normArtist == "本地曲库" || normArtist == "u盘曲库") {
             normTitle
         } else {
@@ -96,6 +99,14 @@ object PortableLibraryHelper {
         fun walk(dir: File, depth: Int) {
             if (depth > maxDepth) return
             val children = dir.listFiles() ?: return
+            // Index all files in this directory once so sidecar lookups (.meta.json/_backing.wav/.lrc/.jpg)
+            // are O(1) in-memory instead of issuing 8+ extra USB stat() syscalls per song!
+            val siblingMap = HashMap<String, File>(children.size * 2)
+            for (f in children) {
+                if (!f.name.startsWith(".") && f.isFile) {
+                    siblingMap[f.name] = f
+                }
+            }
             for (file in children) {
                 if (file.name.startsWith(".")) continue
                 if (file.isDirectory) {
@@ -106,7 +117,7 @@ object PortableLibraryHelper {
                     if (ext !in VIDEO_EXTENSIONS) continue
                     if (file.name.endsWith(".part", ignoreCase = true)) continue
 
-                    val entity = parseVideoFileToSong(file)
+                    val entity = parseVideoFileToSong(file, siblingMap)
                     if (entity != null && seenIds.add(entity.id)) {
                         results.add(entity)
                     }
@@ -118,26 +129,20 @@ object PortableLibraryHelper {
         return results.sortedByDescending { it.addedAt }
     }
 
-    private fun parseVideoFileToSong(videoFile: File): SongEntity? {
-        val parent = videoFile.parentFile ?: return null
+    private fun parseVideoFileToSong(videoFile: File, siblingMap: Map<String, File>): SongEntity? {
         val stem = videoFile.nameWithoutExtension
 
-        val metaFile = File(parent, "$stem.meta.json")
-        val metaJson = if (metaFile.exists() && metaFile.length() in 2..65536) {
+        val metaFile = siblingMap["$stem.meta.json"]
+        val metaJson = if (metaFile != null && metaFile.length() in 2..65536) {
             runCatching { JSONObject(metaFile.readText(Charsets.UTF_8)) }.getOrNull()
         } else null
 
-        val backingFile = listOf(
-            File(parent, "${stem}_backing.wav"),
-            File(parent, "$stem.backing.wav")
-        ).firstOrNull { it.exists() && it.length() > 44L }
+        val backingFile = (siblingMap["${stem}_backing.wav"] ?: siblingMap["$stem.backing.wav"])
+            ?.takeIf { it.length() > 44L }
 
-        val lyricsFile = File(parent, "$stem.lrc").takeIf { it.exists() && it.length() > 10L }
-        val coverFile = listOf(
-            File(parent, "$stem.jpg"),
-            File(parent, "$stem.jpeg"),
-            File(parent, "$stem.png")
-        ).firstOrNull { it.exists() && it.length() > 100L }
+        val lyricsFile = siblingMap["$stem.lrc"]?.takeIf { it.length() > 10L }
+        val coverFile = (siblingMap["$stem.jpg"] ?: siblingMap["$stem.jpeg"] ?: siblingMap["$stem.png"])
+            ?.takeIf { it.length() > 100L }
 
         val id: String
         val title: String
@@ -172,7 +177,7 @@ object PortableLibraryHelper {
             id = "usb_${safeKeyForId(stem)}"
             durationSec = 0
             coverUrl = ""
-            sourceBvid = Regex("BV[0-9A-Za-z]{10}").find(stem)?.value
+            sourceBvid = BVID_REGEX.find(stem)?.value
             isKtvTrack = true
             lyricsOffsetMs = 0L
             addedAt = videoFile.lastModified()
