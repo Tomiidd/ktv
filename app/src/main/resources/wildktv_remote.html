@@ -119,7 +119,12 @@ async function refreshState(){
       sb.className = d.loopEnabled ? '' : 'sec';
     }
     const ql = document.getElementById('queueList');
-    if(!d.queue || !d.queue.length){ql.innerHTML='<div class="sub" style="text-align:center;padding:24px">队列空空如也</div>';return;}
+    if(!d.queue || !d.queue.length){
+      ql.innerHTML = d.loopEnabled
+        ? '<div class="sub" style="text-align:center;padding:24px;color:#00e5ff">当前为离线随机循环模式 · 随时点新歌将自动优先插播！</div>'
+        : '<div class="sub" style="text-align:center;padding:24px">队列空空如也</div>';
+      return;
+    }
     ql.innerHTML = d.queue.map((q,idx)=>`<div class="card"><div class="meta"><div class="title">${idx+1}. ${esc(q.title)}</div><div class="sub">${esc(q.artist)} · ${esc(q.orderedBy)}</div></div><div class="actions"><button class="sec" onclick="pin(${q.queueId})">顶</button><button class="sec" onclick="delQ(${q.queueId})">删</button></div></div>`).join('');
   }catch(e){}
 }

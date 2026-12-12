@@ -70,6 +70,9 @@ interface KtvDao {
     @Query("DELETE FROM queue_items")
     suspend fun clearQueue()
 
+    @Query("DELETE FROM queue_items WHERE orderedBy IN ('随机循环', '循环队列')")
+    suspend fun clearLegacyLoopItems()
+
     // --- Scores ---
     @Query("SELECT * FROM score_records ORDER BY score DESC, timestamp DESC LIMIT 50")
     fun observeTopScores(): Flow<List<ScoreRecordEntity>>

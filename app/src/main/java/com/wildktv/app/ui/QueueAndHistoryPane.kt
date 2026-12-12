@@ -76,7 +76,15 @@ fun QueueAndHistoryPane(
 
             if (queue.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("队列为空，去「离线曲库」或「联网下载」点歌吧！", color = KtvTextSecondary, fontSize = 13.sp)
+                    Text(
+                        if (isLoopEnabled) {
+                            "当前处于「离线随机循环」中 · 随时点新歌将自动优先插播！"
+                        } else {
+                            "队列为空，去「离线曲库」或「联网下载」点歌吧！"
+                        },
+                        color = if (isLoopEnabled) KtvNeonCyan else KtvTextSecondary,
+                        fontSize = 13.sp
+                    )
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {

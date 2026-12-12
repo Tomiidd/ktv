@@ -48,6 +48,7 @@ fun KtvMainScreen(
     val selectedTab by vm.selectedTab.collectAsState()
     val isFullScreen by vm.isFullScreenPlayer.collectAsState()
     val isLoopEnabled by vm.isLoopEnabled.collectAsState()
+    val shufflePreview by vm.shufflePreview.collectAsState()
     val nowPlaying by vm.nowPlaying.collectAsState()
     val downloadedSongs by vm.downloadedSongs.collectAsState()
     val usbSongs by vm.usbSongs.collectAsState()
@@ -415,6 +416,7 @@ fun KtvMainScreen(
                 nowPlaying = nowPlaying,
                 playbackPositionMsFlow = vm.playbackPositionMs,
                 upcomingQueue = upcomingQueue,
+                shufflePreview = shufflePreview,
                 isLoopEnabled = isLoopEnabled,
                 liveScoringFlow = vm.liveScoring,
                 scoringMode = scoringMode,

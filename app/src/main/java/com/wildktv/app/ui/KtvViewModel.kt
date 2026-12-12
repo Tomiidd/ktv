@@ -158,6 +158,11 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     private val _isLoopEnabled = MutableStateFlow(false)
     val isLoopEnabled: StateFlow<Boolean> = _isLoopEnabled.asStateFlow()
 
+    // Hidden shuffle bag for Offline Shuffle-Loop so the user's ordered queue stays completely clean
+    private val shuffleBag = ArrayDeque<SongEntity>()
+    private val _shufflePreview = MutableStateFlow<List<SongEntity>>(emptyList())
+    val shufflePreview: StateFlow<List<SongEntity>> = _shufflePreview.asStateFlow()
+
     private val _nowPlaying = MutableStateFlow(NowPlayingUi())
     val nowPlaying: StateFlow<NowPlayingUi> = _nowPlaying.asStateFlow()
 
@@ -464,6 +469,11 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                                 lyrics = emptyList()
                             )
                         }
+                    }
+                    // Drop unplugged USB songs from hidden shuffle preview
+                    if (shuffleBag.isNotEmpty()) {
+                        shuffleBag.removeAll { it.isUsbStorage }
+                        _shufflePreview.value = shuffleBag.take(5)
                     }
                 }
                 currentVol == null -> {
@@ -812,15 +822,22 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     fun clearQueue() {
         viewModelScope.launch {
             dao.clearQueue()
-            _isLoopEnabled.value = false
-            showToast("已清空点歌队列")
+            showToast("已清空已点歌单")
         }
     }
 
+    /**
+     * Toggles Offline Shuffle-Loop WITHOUT polluting the user's ordered queue.
+     * User-ordered songs always play first; whenever the queue becomes empty, the hidden
+     * shuffle bag automatically feeds the next random offline song endlessly.
+     */
     fun shuffleOfflineLibraryToQueue() {
         viewModelScope.launch {
             if (_isLoopEnabled.value) {
                 _isLoopEnabled.value = false
+                shuffleBag.clear()
+                _shufflePreview.value = emptyList()
+                dao.clearLegacyLoopItems()
                 showToast("已关闭离线随机循环")
                 return@launch
             }
@@ -831,33 +848,65 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 showToast("离线曲库暂无歌曲，请先插 U 盘或下载歌曲")
                 return@launch
             }
-            val currentId = currentSongEntity?.id
-            val shuffled = allOffline.shuffled().let { list ->
-                // If something is currently playing, push it to the end so we don't immediately repeat it
-                if (!currentId.isNullOrBlank() && list.size > 1) {
-                    list.filter { it.id != currentId } + list.filter { it.id == currentId }
-                } else list
-            }
-            val basePos = System.currentTimeMillis()
-            val queueItems = shuffled.mapIndexed { idx, song ->
-                QueueItemEntity(
-                    songId = song.id,
-                    title = song.title,
-                    artist = song.artist,
-                    coverUrl = song.localCoverPath ?: song.coverUrl,
-                    durationSec = song.durationSec,
-                    sourceBvid = song.sourceBvid,
-                    orderedBy = "随机循环",
-                    position = basePos + idx
-                )
-            }
-            dao.replaceQueue(queueItems)
+            // Remove any leftover queue entries from older builds without touching user-ordered songs
+            dao.clearLegacyLoopItems()
+            refillShuffleBag(allOffline, excludeFirstId = currentSongEntity?.id)
             _isLoopEnabled.value = true
-            showToast("已开启离线随机循环（共 ${shuffled.size} 首）")
+            showToast("已开启离线随机循环（共 ${allOffline.size} 首，新点歌曲优先播）")
             if (_nowPlaying.value.songId.isBlank()) {
                 playNextFromQueue(showScoreModalIfEligible = false)
             }
         }
+    }
+
+    private fun refillShuffleBag(allOffline: List<SongEntity>, excludeFirstId: String?) {
+        shuffleBag.clear()
+        val shuffled = allOffline.shuffled().let { list ->
+            if (!excludeFirstId.isNullOrBlank() && list.size > 1 && list.first().id == excludeFirstId) {
+                list.drop(1) + list.first()
+            } else {
+                list
+            }
+        }
+        shuffleBag.addAll(shuffled)
+        _shufflePreview.value = shuffleBag.take(5)
+    }
+
+    private suspend fun drawNextShuffleSong(excludeSongId: String?): SongEntity? {
+        val allOffline = withContext(Dispatchers.IO) {
+            PortableLibraryHelper.mergeWithoutDuplicates(dao.getDownloadedSongsSync(), usbSongs.value)
+        }
+        if (allOffline.isEmpty()) {
+            shuffleBag.clear()
+            _shufflePreview.value = emptyList()
+            return null
+        }
+        val validById = allOffline.associateBy { it.id }
+
+        // Pop the first still-valid song from the current shuffle round
+        var picked: SongEntity? = null
+        while (shuffleBag.isNotEmpty()) {
+            val candidate = shuffleBag.removeFirst()
+            val fresh = validById[candidate.id]
+            if (fresh != null) {
+                picked = fresh
+                break
+            }
+        }
+
+        // Current round finished -> start a fresh shuffled round without back-to-back repeat
+        if (picked == null) {
+            refillShuffleBag(allOffline, excludeFirstId = excludeSongId)
+            picked = if (shuffleBag.isNotEmpty()) shuffleBag.removeFirst() else null
+        }
+
+        // Pre-refill preview if bag ran empty so HUD always shows upcoming random songs
+        if (shuffleBag.isEmpty() && allOffline.size > 1) {
+            refillShuffleBag(allOffline, excludeFirstId = picked?.id)
+        } else {
+            _shufflePreview.value = shuffleBag.take(5)
+        }
+        return picked
     }
 
     fun playNextFromQueue(showScoreModalIfEligible: Boolean = false, isAutoAdvance: Boolean = false) {
@@ -869,64 +918,61 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 scoringEngine.stopSession()
             }
 
+            // Priority 1: Always play user-ordered queue items first!
             val items = dao.getQueueSync()
-            if (items.isEmpty()) {
-                if (_isLoopEnabled.value && isAutoAdvance && cur != null) {
-                    // Single-song loop when queue is empty
-                    replayCurrent()
-                    return@launch
-                }
-                player.stop()
-                currentSongEntity = null
-                currentQueueId = null
-                _isFullScreenPlayer.value = false
-                _playbackPositionMs.value = 0L
-                _nowPlaying.update {
-                    it.copy(
-                        songId = "",
-                        title = "",
-                        artist = "",
-                        isPlaying = false,
-                        isLoading = false,
-                        durationMs = 0L,
-                        lyrics = emptyList()
-                    )
-                }
-                showToast("已点队列全部唱完啦，快来点新歌！")
+            if (items.isNotEmpty()) {
+                val nextItem = items.first()
+                dao.deleteQueueItem(nextItem.queueId)
+                currentQueueId = nextItem.queueId
+
+                val song = resolveLatestSong(nextItem.songId, null) ?: SongEntity(
+                    id = nextItem.songId,
+                    title = nextItem.title,
+                    artist = nextItem.artist,
+                    pinyinInitials = PinyinHelper.toInitials("${nextItem.title} ${nextItem.artist}"),
+                    durationSec = nextItem.durationSec,
+                    coverUrl = nextItem.coverUrl,
+                    sourceBvid = nextItem.sourceBvid
+                )
+                playSongEntity(song)
                 return@launch
             }
 
-            // When Loop mode is ON, rotate the finished/skipped song to the back of the queue
-            if (_isLoopEnabled.value && cur != null) {
-                val maxPos = items.maxOfOrNull { it.position } ?: System.currentTimeMillis()
-                dao.insertQueueItem(
-                    QueueItemEntity(
-                        songId = cur.id,
-                        title = cur.title,
-                        artist = cur.artist,
-                        coverUrl = cur.localCoverPath ?: cur.coverUrl,
-                        durationSec = cur.durationSec,
-                        sourceBvid = cur.sourceBvid,
-                        orderedBy = "循环队列",
-                        position = maxPos + 1000L
-                    )
-                )
+            // Priority 2: User queue is empty -> if Offline Shuffle-Loop is ON, draw from hidden shuffle bag
+            var emptyQueueToast = "已点队列全部唱完啦，快来点新歌！"
+            if (_isLoopEnabled.value) {
+                val nextRandom = drawNextShuffleSong(excludeSongId = cur?.id)
+                if (nextRandom != null) {
+                    currentQueueId = null
+                    if (cur != null && nextRandom.id == cur.id && isAutoAdvance) {
+                        replayCurrent()
+                    } else {
+                        playSongEntity(nextRandom)
+                    }
+                    return@launch
+                } else {
+                    _isLoopEnabled.value = false
+                    emptyQueueToast = "离线曲库暂无可播放歌曲，已自动关闭随机循环"
+                }
             }
 
-            val nextItem = items.first()
-            dao.deleteQueueItem(nextItem.queueId)
-            currentQueueId = nextItem.queueId
-
-            val song = resolveLatestSong(nextItem.songId, null) ?: SongEntity(
-                id = nextItem.songId,
-                title = nextItem.title,
-                artist = nextItem.artist,
-                pinyinInitials = PinyinHelper.toInitials("${nextItem.title} ${nextItem.artist}"),
-                durationSec = nextItem.durationSec,
-                coverUrl = nextItem.coverUrl,
-                sourceBvid = nextItem.sourceBvid
-            )
-            playSongEntity(song)
+            player.stop()
+            currentSongEntity = null
+            currentQueueId = null
+            _isFullScreenPlayer.value = false
+            _playbackPositionMs.value = 0L
+            _nowPlaying.update {
+                it.copy(
+                    songId = "",
+                    title = "",
+                    artist = "",
+                    isPlaying = false,
+                    isLoading = false,
+                    durationMs = 0L,
+                    lyrics = emptyList()
+                )
+            }
+            showToast(emptyQueueToast)
         }
     }
 

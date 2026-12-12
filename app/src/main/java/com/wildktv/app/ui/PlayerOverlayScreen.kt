@@ -57,6 +57,7 @@ import com.wildktv.app.data.DanmakuMessage
 import com.wildktv.app.data.QueueItemEntity
 import com.wildktv.app.data.ScoreSummary
 import com.wildktv.app.data.ScoringMode
+import com.wildktv.app.data.SongEntity
 import com.wildktv.app.data.VocalMode
 import com.wildktv.app.ui.theme.*
 import kotlinx.coroutines.delay
@@ -68,6 +69,7 @@ fun PlayerOverlayScreen(
     nowPlaying: NowPlayingUi,
     playbackPositionMsFlow: StateFlow<Long>,
     upcomingQueue: List<QueueItemEntity>,
+    shufflePreview: List<SongEntity>,
     isLoopEnabled: Boolean,
     liveScoringFlow: StateFlow<LiveScoringState>,
     scoringMode: ScoringMode,
@@ -333,7 +335,7 @@ fun PlayerOverlayScreen(
                     }
                 }
 
-                // Upcoming 5 Songs List (KTV-style translucent strip)
+                // Upcoming 5 Songs List (User-ordered queue first; falls back to hidden shuffle preview)
                 Column(
                     modifier = Modifier
                         .widthIn(min = 210.dp, max = 320.dp)
@@ -343,17 +345,13 @@ fun PlayerOverlayScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    if (upcomingQueue.isEmpty()) {
+                    if (upcomingQueue.isNotEmpty()) {
                         Text(
-                            "接下来：待点歌（微信扫码或点左上角点歌）",
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
-                        Text(
-                            "接下来播放（按顺序前 ${upcomingQueue.size} 首）",
+                            if (isLoopEnabled) {
+                                "接下来优先播（已点 ${upcomingQueue.size} 首 · 播完继续随机）"
+                            } else {
+                                "接下来播放（按顺序前 ${upcomingQueue.size} 首）"
+                            },
                             color = KtvNeonCyan,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -379,6 +377,42 @@ fun PlayerOverlayScreen(
                                 )
                             }
                         }
+                    } else if (isLoopEnabled) {
+                        Text(
+                            "离线随机循环（随时点新歌将自动优先插播）",
+                            color = KtvGold,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        shufflePreview.take(5).forEachIndexed { idx, song ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    "${idx + 1}.",
+                                    color = if (idx == 0) KtvGold else KtvTextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    if (song.artist.isNotBlank()) "${song.title} - ${song.artist}" else song.title,
+                                    color = if (idx == 0) Color.White else Color.White.copy(alpha = 0.78f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            "接下来：待点歌（微信扫码或点左上角点歌）",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
