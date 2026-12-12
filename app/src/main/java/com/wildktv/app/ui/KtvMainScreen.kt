@@ -12,9 +12,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -23,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,9 +83,22 @@ fun KtvMainScreen(
         }
     }
 
+    val showFullScreenOverlay = isFullScreen && nowPlaying.songId.isNotBlank()
+    val localTabFocusRequester = remember { FocusRequester() }
+    var wasFullScreen by remember { mutableStateOf(false) }
+
+    // Whenever exiting fullscreen player (e.g. Back key OR Skip on last song), restore TV focus cleanly
+    LaunchedEffect(showFullScreenOverlay) {
+        if (wasFullScreen && !showFullScreenOverlay) {
+            kotlinx.coroutines.delay(60)
+            runCatching { localTabFocusRequester.requestFocus() }
+        }
+        wasFullScreen = showFullScreenOverlay
+    }
+
     val context = LocalContext.current
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
-    BackHandler(enabled = !isFullScreen) {
+    BackHandler(enabled = !showFullScreenOverlay) {
         val now = System.currentTimeMillis()
         if (now - lastBackPressMs <= 2500L) {
             (context as? Activity)?.finish()
@@ -104,7 +120,7 @@ fun KtvMainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties {
-                    if (isFullScreen) {
+                    if (showFullScreenOverlay) {
                         enter = { FocusRequester.Cancel }
                     }
                 }
@@ -143,6 +159,7 @@ fun KtvMainScreen(
                         label = KtvTab.LOCAL.label,
                         selected = selectedTab == KtvTab.LOCAL,
                         badgeCount = offlineSongs.size,
+                        modifier = Modifier.focusRequester(localTabFocusRequester),
                         onClick = { vm.selectTab(KtvTab.LOCAL) }
                     )
                     RailTabItem(
@@ -373,7 +390,7 @@ fun KtvMainScreen(
         }
 
         // Fullscreen MV Stage Overlay (keeps ExoPlayer surface smooth when singing)
-        if (isFullScreen && nowPlaying.songId.isNotBlank()) {
+        if (showFullScreenOverlay) {
             PlayerOverlayScreen(
                 player = vm.player,
                 nowPlaying = nowPlaying,
@@ -432,10 +449,11 @@ private fun RailTabItem(
     label: String,
     selected: Boolean,
     badgeCount: Int,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) KtvNeonPink.copy(alpha = 0.22f) else Color.Transparent)

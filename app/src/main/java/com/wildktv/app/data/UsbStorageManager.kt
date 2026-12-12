@@ -205,8 +205,8 @@ object PortableLibraryHelper {
      * USB songs take precedence when the same song exists in both places.
      */
     fun mergeWithoutDuplicates(localSongs: List<SongEntity>, usbSongs: List<SongEntity>): List<SongEntity> {
-        if (usbSongs.isEmpty()) return localSongs
-        if (localSongs.isEmpty()) return usbSongs
+        if (usbSongs.isEmpty()) return localSongs.sortedByDescending { it.addedAt }
+        if (localSongs.isEmpty()) return usbSongs.sortedByDescending { it.addedAt }
 
         val seenIds = HashSet<String>()
         val seenBvids = HashSet<String>()

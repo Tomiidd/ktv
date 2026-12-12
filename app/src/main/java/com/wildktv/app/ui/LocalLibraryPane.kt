@@ -48,14 +48,18 @@ fun LocalLibraryPane(
     onRequestStoragePermission: () -> Unit,
     onGoToOnline: () -> Unit
 ) {
-    val filtered = remember(songs, filter) {
+    var newestFirst by remember { mutableStateOf(true) }
+
+    val filtered = remember(songs, filter, newestFirst) {
         val q = filter.trim().lowercase()
-        if (q.isEmpty()) songs
+        val matched = if (q.isEmpty()) songs
         else songs.filter {
             it.title.lowercase().contains(q) ||
                 it.artist.lowercase().contains(q) ||
                 it.pinyinInitials.lowercase().contains(q)
         }
+        if (newestFirst) matched.sortedByDescending { it.addedAt }
+        else matched.sortedBy { it.addedAt }
     }
 
     Column(
@@ -76,6 +80,35 @@ fun LocalLibraryPane(
                 accentColor = KtvNeonCyan,
                 modifier = Modifier.weight(1f)
             )
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(KtvSurfaceElevated)
+                    .tvFocusable(
+                        shape = RoundedCornerShape(12.dp),
+                        onClick = { newestFirst = !newestFirst }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Schedule,
+                        contentDescription = null,
+                        tint = KtvNeonCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        if (newestFirst) "最新下载 ↓" else "最早下载 ↑",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            }
 
             Button(
                 onClick = onImportLocalClick,

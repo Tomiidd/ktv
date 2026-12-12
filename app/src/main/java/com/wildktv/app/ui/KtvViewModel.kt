@@ -708,6 +708,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 player.stop()
                 currentSongEntity = null
                 currentQueueId = null
+                _isFullScreenPlayer.value = false
                 _nowPlaying.update {
                     it.copy(
                         songId = "",
