@@ -62,7 +62,13 @@
   <div id="onlineList"><div class="sub" style="text-align:center;padding:24px">联网即可搜歌并直接下载到主机缓存</div></div>
 </div>
 
-<div class="panel" id="p2"><div id="queueList"></div></div>
+<div class="panel" id="p2">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+    <span class="sub" style="margin:0">按顺序排队播放</span>
+    <button class="cyan" onclick="ctrl('skip')">▶ 开始播 / 切下一首</button>
+  </div>
+  <div id="queueList"></div>
+</div>
 
 <div class="panel" id="p3">
   <div class="ctrl-grid">

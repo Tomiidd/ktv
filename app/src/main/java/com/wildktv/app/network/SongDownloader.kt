@@ -31,6 +31,7 @@ class SongDownloader(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val usbJobIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _activeTasks = MutableStateFlow<Map<String, DownloadTaskState>>(emptyMap())
     val activeTasks: StateFlow<Map<String, DownloadTaskState>> = _activeTasks.asStateFlow()
@@ -49,10 +50,13 @@ class SongDownloader(
     ) {
         if (jobs.containsKey(track.id)) return
 
+        val destTag = if (isUsbTarget) "存U盘" else "存本机"
+        if (isUsbTarget) usbJobIds.add(track.id)
+
         val job = scope.launch {
             updateTask(
                 track.id,
-                DownloadTaskState(track.id, track.cleanTitle, 0.02f, statusText = "解析视频流...")
+                DownloadTaskState(track.id, track.cleanTitle, 0.02f, statusText = "$destTag · 解析视频流...")
             )
             try {
                 val destDir = (targetDirOverride ?: songsDir).apply {
@@ -65,7 +69,7 @@ class SongDownloader(
                 // 2. Download cover thumbnail & synced lyrics
                 updateTask(
                     track.id,
-                    DownloadTaskState(track.id, track.cleanTitle, 0.06f, statusText = "拉取封面与歌词...")
+                    DownloadTaskState(track.id, track.cleanTitle, 0.06f, statusText = "$destTag · 拉取封面与歌词...")
                 )
                 val safeKey = PortableLibraryHelper.safeKeyForId(track.id)
                 val coverFile = File(destDir, "$safeKey.jpg")
@@ -90,7 +94,7 @@ class SongDownloader(
                 var lastErr: Exception? = null
                 for (candidateUrl in stream.allCandidateUrls()) {
                     try {
-                        downloadVideoStream(candidateUrl, stream.sizeBytes, partFile, track)
+                        downloadVideoStream(candidateUrl, stream.sizeBytes, partFile, track, destTag)
                         downloadedOk = true
                         break
                     } catch (e: Exception) {
@@ -153,6 +157,7 @@ class SongDownloader(
                 }
             } finally {
                 jobs.remove(track.id)
+                usbJobIds.remove(track.id)
             }
         }
         jobs[track.id] = job
@@ -162,7 +167,8 @@ class SongDownloader(
         url: String,
         hintSizeBytes: Long,
         partFile: File,
-        track: OnlineTrack
+        track: OnlineTrack,
+        destTag: String
     ) {
         val req = Request.Builder()
             .url(url)
@@ -203,7 +209,7 @@ class SongDownloader(
                                     progress = prog,
                                     downloadedMb = dlMb,
                                     totalMb = totalMb,
-                                    statusText = String.format("缓存MV %.1f/%.1f MB", dlMb, totalMb)
+                                    statusText = String.format("%s %.1f/%.1f MB", destTag, dlMb, totalMb)
                                 )
                             )
                         }
@@ -216,7 +222,18 @@ class SongDownloader(
 
     fun cancelDownload(songId: String) {
         jobs.remove(songId)?.cancel()
+        usbJobIds.remove(songId)
         removeTask(songId)
+    }
+
+    fun cancelUsbDownloads(): Int {
+        val ids = usbJobIds.toList()
+        ids.forEach { id ->
+            jobs.remove(id)?.cancel()
+            usbJobIds.remove(id)
+            removeTask(id)
+        }
+        return ids.size
     }
 
     fun deleteLocalFiles(song: SongEntity) {

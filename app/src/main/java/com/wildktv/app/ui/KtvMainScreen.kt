@@ -316,6 +316,8 @@ fun KtvMainScreen(
                             isOnline = isOnline,
                             downloadedIds = downloadedIds,
                             activeDownloads = activeDownloads,
+                            storageTarget = storageTarget,
+                            activeUsbVolume = activeUsbVolume,
                             onQueryChange = vm::setSearchQuery,
                             onCategoryChange = vm::setSearchCategory,
                             onSearch = vm::performOnlineSearch,

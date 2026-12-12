@@ -347,7 +347,17 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                     }
                 }
                 prevId != null && currentVol == null -> {
-                    showToast("外接 U 盘已拔出，已切换回本机曲库")
+                    val cancelledUsbDl = downloader.cancelUsbDownloads()
+                    val wasUsbTarget = storageTarget.value == StorageTarget.USB
+                    if (wasUsbTarget) {
+                        usbStorageManager.setStorageTarget(StorageTarget.INTERNAL)
+                    }
+                    val unplugMsg = when {
+                        cancelledUsbDl > 0 && wasUsbTarget -> "外接 U 盘已拔出，已取消正在写入 U 盘的下载并自动切回「存本机」"
+                        wasUsbTarget -> "外接 U 盘已拔出，下载存储已自动切回「存本机」"
+                        else -> "外接 U 盘已拔出，已切换回本机曲库"
+                    }
+                    showToast(unplugMsg)
                     if (currentSongEntity?.isUsbStorage == true) {
                         player.stop()
                         scoringEngine.stopSession()
@@ -367,8 +377,13 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                         }
                     }
                 }
-                announce && currentVol == null -> {
-                    showToast("未检测到外接 U 盘，请确认 U 盘已插稳（推荐 exFAT/FAT32 格式）")
+                currentVol == null -> {
+                    if (storageTarget.value == StorageTarget.USB) {
+                        usbStorageManager.setStorageTarget(StorageTarget.INTERNAL)
+                    }
+                    if (announce) {
+                        showToast("未检测到外接 U 盘，下载存储已保持为「存本机」")
+                    }
                 }
             }
         }
@@ -479,7 +494,9 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             }
             usbTargetDir = usbStorageManager.getWritableUsbLibraryDir()
             if (usbTargetDir == null) {
-                showToast("当前设为存到 U 盘，但未检测到可写 U 盘（请插上 U 盘或在设置切回本机）")
+                usbStorageManager.setStorageTarget(StorageTarget.INTERNAL)
+                refreshUsbStorage(announce = false)
+                showToast("未检测到 U 盘，已自动切回「存本机」，请再点一次缓存确认存到本机")
                 return
             }
         }
@@ -566,7 +583,12 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         return fallback
     }
 
-    fun playOrEnqueueOnline(track: OnlineTrack, playImmediately: Boolean, alsoDownload: Boolean) {
+    fun playOrEnqueueOnline(
+        track: OnlineTrack,
+        playImmediately: Boolean,
+        alsoDownload: Boolean,
+        orderedBy: String = "主机点歌"
+    ) {
         viewModelScope.launch {
             // Check if already downloaded on USB or local storage first!
             val existingUsb = usbSongs.value.firstOrNull {
@@ -580,7 +602,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 if (playImmediately) {
                     playSongEntity(existing)
                 } else {
-                    enqueueSong(existing, "主机点歌")
+                    enqueueSong(existing, orderedBy)
                 }
                 return@launch
             }
@@ -604,33 +626,29 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 downloadTrack(track, autoEnqueue = false)
             }
 
-            if (playImmediately || _nowPlaying.value.songId.isBlank()) {
+            if (playImmediately) {
                 playSongEntity(entity)
             } else {
-                enqueueSong(entity, "主机点歌")
+                enqueueSong(entity, orderedBy)
             }
         }
     }
 
     fun enqueueSong(song: SongEntity, orderedBy: String = "主机点歌") {
         viewModelScope.launch {
-            if (_nowPlaying.value.songId.isBlank()) {
-                playSongEntity(song)
-            } else {
-                dao.insertQueueItem(
-                    QueueItemEntity(
-                        songId = song.id,
-                        title = song.title,
-                        artist = song.artist,
-                        coverUrl = song.localCoverPath ?: song.coverUrl,
-                        durationSec = song.durationSec,
-                        sourceBvid = song.sourceBvid,
-                        orderedBy = orderedBy,
-                        position = System.currentTimeMillis()
-                    )
+            dao.insertQueueItem(
+                QueueItemEntity(
+                    songId = song.id,
+                    title = song.title,
+                    artist = song.artist,
+                    coverUrl = song.localCoverPath ?: song.coverUrl,
+                    durationSec = song.durationSec,
+                    sourceBvid = song.sourceBvid,
+                    orderedBy = orderedBy,
+                    position = System.currentTimeMillis()
                 )
-                showToast("已点歌：《${song.title}》")
-            }
+            )
+            showToast("已加入点歌队列：《${song.title}》")
         }
     }
 
@@ -900,6 +918,10 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     // --- Player Controls ---
     fun togglePlayPause() {
+        if (_nowPlaying.value.songId.isBlank()) {
+            playNextFromQueue(showScoreModalIfEligible = false)
+            return
+        }
         if (player.isPlaying) {
             player.pause()
         } else {
@@ -1128,7 +1150,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     override suspend fun enqueueOnline(track: OnlineTrack, orderedBy: String, autoDownload: Boolean) {
         withContext(Dispatchers.Main) {
-            playOrEnqueueOnline(track, playImmediately = false, alsoDownload = autoDownload)
+            playOrEnqueueOnline(track, playImmediately = false, alsoDownload = autoDownload, orderedBy = orderedBy)
             postDanmaku("点了一首《${track.cleanTitle}》", orderedBy)
         }
     }

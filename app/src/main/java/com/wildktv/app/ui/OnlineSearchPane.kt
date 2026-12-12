@@ -31,6 +31,8 @@ import coil.compose.AsyncImage
 import com.wildktv.app.data.DownloadTaskState
 import com.wildktv.app.data.OnlineTrack
 import com.wildktv.app.data.SearchCategory
+import com.wildktv.app.data.StorageTarget
+import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
 
 private val HOT_KEYWORDS = listOf(
@@ -49,6 +51,8 @@ fun OnlineSearchPane(
     isOnline: Boolean,
     downloadedIds: Set<String>,
     activeDownloads: Map<String, DownloadTaskState>,
+    storageTarget: StorageTarget,
+    activeUsbVolume: UsbVolumeInfo?,
     onQueryChange: (String) -> Unit,
     onCategoryChange: (SearchCategory) -> Unit,
     onSearch: (String) -> Unit,
@@ -91,7 +95,7 @@ fun OnlineSearchPane(
 
         Spacer(Modifier.height(8.dp))
 
-        // Category filter + Quick Hot KTV Picks
+        // Category filter + Storage Target Badge + Quick Hot KTV Picks
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -99,6 +103,34 @@ fun OnlineSearchPane(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val savingToUsb = storageTarget == StorageTarget.USB && activeUsbVolume != null
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (savingToUsb) KtvNeonCyan.copy(alpha = 0.18f) else KtvSurfaceElevated)
+                    .border(
+                        1.dp,
+                        if (savingToUsb) KtvNeonCyan.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.12f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    if (savingToUsb) Icons.Default.Usb else Icons.Default.PhoneAndroid,
+                    contentDescription = null,
+                    tint = if (savingToUsb) KtvNeonCyan else KtvTextSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    if (savingToUsb) "缓存至：U盘" else "缓存至：本机",
+                    color = if (savingToUsb) KtvNeonCyan else KtvTextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
             SearchCategory.entries.forEach { cat ->
                 val selected = cat == category
                 Box(
