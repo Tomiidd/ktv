@@ -55,6 +55,9 @@ fun KtvMainScreen(
     val hasStoragePermission by vm.hasStoragePermission.collectAsState()
     val activeUsbVolume by vm.activeUsbVolume.collectAsState()
     val migrationState by vm.migrationState.collectAsState()
+    val biliAccount by vm.biliAccount.collectAsState()
+    val biliQrSession by vm.biliQrSession.collectAsState()
+    val biliQrStatus by vm.biliQrStatus.collectAsState()
     val queue by vm.queue.collectAsState()
     val topScores by vm.topScores.collectAsState()
     val activeDownloads by vm.activeDownloads.collectAsState()
@@ -374,6 +377,9 @@ fun KtvMainScreen(
                             usbSongCount = usbSongs.size,
                             localSongCount = downloadedSongs.size,
                             migrationState = migrationState,
+                            biliAccount = biliAccount,
+                            biliQrSession = biliQrSession,
+                            biliQrStatus = biliQrStatus,
                             generateQr = vm::generateQr,
                             onToggleServer = vm::toggleHttpServer,
                             onRefreshIp = vm::refreshHostIps,
@@ -382,7 +388,10 @@ fun KtvMainScreen(
                             onSelectStorageTarget = vm::setStorageTarget,
                             onRequestStoragePermission = onRequestStoragePermission,
                             onRefreshUsb = { vm.refreshUsbStorage(announce = true) },
-                            onMigrateLocalToUsb = vm::migrateLocalSongsToUsb
+                            onMigrateLocalToUsb = vm::migrateLocalSongsToUsb,
+                            onStartBiliQrLogin = vm::startBiliQrLogin,
+                            onCancelBiliQrLogin = vm::cancelBiliQrLogin,
+                            onLogoutBili = vm::logoutBiliAccount
                         )
                     }
                 }

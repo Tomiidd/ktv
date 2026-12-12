@@ -45,10 +45,13 @@ import com.wildktv.app.data.SongEntity
 import com.wildktv.app.data.StorageTarget
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.data.VocalMode
+import com.wildktv.app.network.BiliAccountInfo
+import com.wildktv.app.network.BiliQrSession
 import com.wildktv.app.network.BilibiliApi
 import com.wildktv.app.server.KtvHttpServer
 import com.wildktv.app.server.KtvRemoteBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -120,6 +123,16 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     val hasStoragePermission: StateFlow<Boolean> = usbStorageManager.hasStoragePermission
     val activeUsbVolume: StateFlow<UsbVolumeInfo?> = usbStorageManager.activeUsbVolume
     val migrationState: StateFlow<MigrationState?> = usbStorageManager.migrationState
+
+    val biliAccount: StateFlow<BiliAccountInfo> = bilibiliApi.accountState
+
+    private val _biliQrSession = MutableStateFlow<BiliQrSession?>(null)
+    val biliQrSession: StateFlow<BiliQrSession?> = _biliQrSession.asStateFlow()
+
+    private val _biliQrStatus = MutableStateFlow("")
+    val biliQrStatus: StateFlow<String> = _biliQrStatus.asStateFlow()
+
+    private var biliQrPollJob: Job? = null
 
     val queue: StateFlow<List<QueueItemEntity>> = dao.observeQueue()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -258,6 +271,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         refreshCacheSize()
         refreshNetworkStatus()
         refreshUsbStorage(announce = false)
+        viewModelScope.launch { bilibiliApi.refreshAccountProfile() }
 
         // High-frequency playback + lyrics + scoring heartbeat (100ms)
         viewModelScope.launch {
@@ -311,6 +325,51 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     fun updateMicPermission(granted: Boolean) {
         _hasMicPermission.value = granted
+    }
+
+    // --- Bilibili Optional QR Login (Unlocks 1080P HD) ---
+    fun startBiliQrLogin() {
+        biliQrPollJob?.cancel()
+        _biliQrSession.value = null
+        _biliQrStatus.value = "正在向 B 站请求登录二维码..."
+        biliQrPollJob = viewModelScope.launch {
+            val session = bilibiliApi.generateLoginQr()
+            if (session == null) {
+                _biliQrStatus.value = "获取二维码失败，请检查网络连接后重试"
+                return@launch
+            }
+            _biliQrSession.value = session
+            _biliQrStatus.value = "请打开手机「哔哩哔哩」App 扫一扫上方二维码"
+
+            while (isActive) {
+                delay(2000)
+                val poll = bilibiliApi.pollLoginQr(session.qrKey)
+                _biliQrStatus.value = poll.message
+                if (poll.code == 0) {
+                    val name = poll.account?.uname?.ifBlank { "B站用户" } ?: "B站用户"
+                    showToast("B 站登录成功（$name）！已解锁 1080P 超清画质")
+                    delay(800)
+                    _biliQrSession.value = null
+                    _biliQrStatus.value = ""
+                    break
+                } else if (poll.code == 86038) {
+                    // Expired - wait for user to tap refresh
+                    break
+                }
+            }
+        }
+    }
+
+    fun cancelBiliQrLogin() {
+        biliQrPollJob?.cancel()
+        biliQrPollJob = null
+        _biliQrSession.value = null
+        _biliQrStatus.value = ""
+    }
+
+    fun logoutBiliAccount() {
+        bilibiliApi.logout()
+        showToast("已退出 B 站账号，将使用免登录 720P 画质")
     }
 
     // --- External USB Expansion Library & Storage Target ---
@@ -804,7 +863,8 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             }
         }
 
-        // Resolve MediaItem (offline local file OR online Bilibili MP4 stream)
+        // Resolve playback source: offline local/USB file OR online DASH HD (1080P/720P) / MP4 stream
+        var onlineDash: BilibiliApi.DashStreamInfo? = null
         val mediaUri: Uri? = if (localFile != null) {
             Uri.fromFile(localFile)
         } else {
@@ -816,10 +876,17 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 showToast("当前离线且该歌曲未缓存，请播放「离线曲库」里的歌曲")
                 null
             } else {
-                val stream = withContext(Dispatchers.IO) {
-                    runCatching { bilibiliApi.resolveMp4Stream(bvid) }.getOrNull()
+                onlineDash = withContext(Dispatchers.IO) {
+                    runCatching { bilibiliApi.resolveBestDashStream(bvid) }.getOrNull()
                 }
-                stream?.mp4Url?.let { Uri.parse(it) }
+                if (onlineDash != null) {
+                    Uri.parse(onlineDash.videoUrl)
+                } else {
+                    val stream = withContext(Dispatchers.IO) {
+                        runCatching { bilibiliApi.resolveMp4Stream(bvid) }.getOrNull()
+                    }
+                    stream?.mp4Url?.let { Uri.parse(it) }
+                }
             }
         }
 
@@ -840,6 +907,11 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             val videoSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(mediaUri))
             val backingSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(backingFile)))
             val merged = MergingMediaSource(true, true, videoSource, backingSource)
+            player.setMediaSource(merged)
+        } else if (onlineDash != null) {
+            val vSrc = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.parse(onlineDash.videoUrl)))
+            val aSrc = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.parse(onlineDash.audioUrl)))
+            val merged = MergingMediaSource(true, true, vSrc, aSrc)
             player.setMediaSource(merged)
         } else {
             player.setMediaItem(MediaItem.fromUri(mediaUri))

@@ -1,29 +1,200 @@
 package com.wildktv.app.network
 
+import android.content.Context
 import android.util.Log
 import com.wildktv.app.data.OnlineTrack
 import com.wildktv.app.data.SearchCategory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.TreeMap
 import java.util.concurrent.TimeUnit
 
+data class BiliAccountInfo(
+    val isLoggedIn: Boolean = false,
+    val uname: String = "",
+    val isVip: Boolean = false
+)
+
+data class BiliQrSession(
+    val qrUrl: String,
+    val qrKey: String
+)
+
+data class BiliQrPollResult(
+    val code: Int,
+    val message: String,
+    val account: BiliAccountInfo? = null
+)
+
 class BilibiliApi(
+    private val context: Context? = null,
     val okHttpClient: OkHttpClient = defaultClient()
 ) {
+    private val authPrefs by lazy {
+        context?.getSharedPreferences("wildktv_bili_auth", Context.MODE_PRIVATE)
+    }
+
+    private val _accountState = MutableStateFlow(loadSavedAccount())
+    val accountState: StateFlow<BiliAccountInfo> = _accountState.asStateFlow()
+
     @Volatile
-    private var cachedCookie: String? = null
+    private var cachedBuvidCookie: String? = null
 
     @Volatile
     private var cachedMixinKey: String? = null
 
     @Volatile
     private var mixinKeyFetchedAt: Long = 0L
+
+    private fun loadSavedAccount(): BiliAccountInfo {
+        val p = authPrefs ?: return BiliAccountInfo()
+        val sess = p.getString("sessdata", "").orEmpty()
+        val uname = p.getString("uname", "").orEmpty()
+        val vip = p.getBoolean("is_vip", false)
+        return if (sess.isNotBlank()) {
+            BiliAccountInfo(isLoggedIn = true, uname = uname.ifBlank { "B站用户" }, isVip = vip)
+        } else {
+            BiliAccountInfo()
+        }
+    }
+
+    private fun buildAuthCookiePrefix(): String {
+        val p = authPrefs ?: return ""
+        val sess = p.getString("sessdata", "").orEmpty()
+        if (sess.isBlank()) return ""
+        val jct = p.getString("bili_jct", "").orEmpty()
+        val uid = p.getString("dede_user_id", "").orEmpty()
+        return buildString {
+            append("SESSDATA=").append(sess)
+            if (jct.isNotBlank()) append("; bili_jct=").append(jct)
+            if (uid.isNotBlank()) append("; DedeUserID=").append(uid)
+        }
+    }
+
+    fun isLoggedIn(): Boolean = _accountState.value.isLoggedIn
+
+    fun logout() {
+        authPrefs?.edit()?.clear()?.apply()
+        _accountState.value = BiliAccountInfo()
+        cachedMixinKey = null
+        mixinKeyFetchedAt = 0L
+    }
+
+    suspend fun generateLoginQr(): BiliQrSession? = withContext(Dispatchers.IO) {
+        runCatching {
+            val cookie = ensureCookie()
+            val req = buildApiRequest("https://passport.bilibili.com/x/passport-login/web/qrcode/generate", cookie)
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val root = JSONObject(resp.body?.string().orEmpty())
+                if (root.optInt("code", -1) != 0) return@runCatching null
+                val data = root.optJSONObject("data") ?: return@runCatching null
+                val url = data.optString("url")
+                val key = data.optString("qrcode_key")
+                if (url.isNotBlank() && key.isNotBlank()) BiliQrSession(url, key) else null
+            }
+        }.getOrNull()
+    }
+
+    suspend fun pollLoginQr(qrKey: String): BiliQrPollResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val cookie = ensureCookie()
+            val req = buildApiRequest(
+                "https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=${URLEncoder.encode(qrKey, "UTF-8")}",
+                cookie
+            )
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching BiliQrPollResult(-1, "网络请求失败 HTTP ${resp.code}")
+                val setCookies = resp.headers("Set-Cookie")
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val data = root.optJSONObject("data")
+                    ?: return@runCatching BiliQrPollResult(-1, "返回数据异常")
+                val code = data.optInt("code", -1)
+                when (code) {
+                    86101 -> BiliQrPollResult(code, "请用手机「哔哩哔哩」App 扫码")
+                    86090 -> BiliQrPollResult(code, "已扫码，请在手机上点击「确认登录」")
+                    86038 -> BiliQrPollResult(code, "二维码已过期，请点「刷新二维码」")
+                    0 -> {
+                        // Extract SESSDATA / bili_jct / DedeUserID from Set-Cookie headers & callback URL
+                        val extracted = mutableMapOf<String, String>()
+                        for (hdr in setCookies) {
+                            val pair = hdr.substringBefore(";")
+                            val eq = pair.indexOf('=')
+                            if (eq > 0) {
+                                extracted[pair.substring(0, eq).trim()] = pair.substring(eq + 1).trim()
+                            }
+                        }
+                        val cbUrl = data.optString("url")
+                        if (cbUrl.contains("?")) {
+                            for (kv in cbUrl.substringAfter("?").split("&")) {
+                                val eq = kv.indexOf('=')
+                                if (eq > 0) {
+                                    val k = kv.substring(0, eq)
+                                    val v = kv.substring(eq + 1)
+                                    if (!extracted.containsKey(k)) {
+                                        extracted[k] = runCatching { URLDecoder.decode(v, "UTF-8") }.getOrDefault(v)
+                                    }
+                                }
+                            }
+                        }
+                        val sess = extracted["SESSDATA"].orEmpty()
+                        if (sess.isBlank()) {
+                            return@runCatching BiliQrPollResult(-1, "未获取到登录凭据，请重试")
+                        }
+                        authPrefs?.edit()
+                            ?.putString("sessdata", sess)
+                            ?.putString("bili_jct", extracted["bili_jct"].orEmpty())
+                            ?.putString("dede_user_id", extracted["DedeUserID"].orEmpty())
+                            ?.apply()
+                        cachedMixinKey = null
+                        mixinKeyFetchedAt = 0L
+                        val account = refreshAccountProfile()
+                        BiliQrPollResult(0, "登录成功！已解锁 1080P 超清画质", account)
+                    }
+                    else -> BiliQrPollResult(code, data.optString("message", "等待扫码..."))
+                }
+            }
+        }.getOrElse {
+            BiliQrPollResult(-1, "连接 B 站失败，请检查网络")
+        }
+    }
+
+    suspend fun refreshAccountProfile(): BiliAccountInfo = withContext(Dispatchers.IO) {
+        if (buildAuthCookiePrefix().isBlank()) {
+            _accountState.value = BiliAccountInfo()
+            return@withContext _accountState.value
+        }
+        runCatching {
+            val cookie = ensureCookie()
+            val req = buildApiRequest("https://api.bilibili.com/x/web-interface/nav", cookie)
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching
+                val data = JSONObject(resp.body?.string().orEmpty()).optJSONObject("data") ?: return@runCatching
+                val loggedIn = data.optBoolean("isLogin", false)
+                if (loggedIn) {
+                    val uname = data.optString("uname", "B站用户").ifBlank { "B站用户" }
+                    val vip = data.optInt("vipStatus", 0) == 1
+                    authPrefs?.edit()
+                        ?.putString("uname", uname)
+                        ?.putBoolean("is_vip", vip)
+                        ?.apply()
+                    _accountState.value = BiliAccountInfo(isLoggedIn = true, uname = uname, isVip = vip)
+                } else {
+                    logout()
+                }
+            }
+        }
+        _accountState.value
+    }
 
     companion object {
         private const val TAG = "WildKTV_Bili"
@@ -46,8 +217,14 @@ class BilibiliApi(
     }
 
     private suspend fun ensureCookie(forceRefresh: Boolean = false): String = withContext(Dispatchers.IO) {
-        if (!forceRefresh) cachedCookie?.let { return@withContext it }
+        val authPrefix = buildAuthCookiePrefix()
+        if (!forceRefresh) {
+            cachedBuvidCookie?.let { buvid ->
+                return@withContext if (authPrefix.isNotBlank()) "$authPrefix; $buvid" else buvid
+            }
+        }
         val fallback = "buvid3=WILDKTV-${System.currentTimeMillis()}-001infoc"
+        var resolvedBuvid = fallback
         runCatching {
             val req = Request.Builder()
                 .url("https://api.bilibili.com/x/frontend/finger/spi")
@@ -61,16 +238,14 @@ class BilibiliApi(
                 val b3 = data?.optString("b_3").orEmpty()
                 val b4 = data?.optString("b_4").orEmpty()
                 if (b3.isNotBlank()) {
-                    val ck = if (b4.isNotBlank()) "buvid3=$b3; buvid4=$b4" else "buvid3=$b3"
-                    cachedCookie = ck
-                    return@withContext ck
+                    resolvedBuvid = if (b4.isNotBlank()) "buvid3=$b3; buvid4=$b4" else "buvid3=$b3"
                 }
             }
         }.onFailure {
             Log.w(TAG, "ensureCookie failed: ${it.message}")
         }
-        cachedCookie = fallback
-        fallback
+        cachedBuvidCookie = resolvedBuvid
+        if (authPrefix.isNotBlank()) "$authPrefix; $resolvedBuvid" else resolvedBuvid
     }
 
     private suspend fun ensureWbiMixinKey(): String? = withContext(Dispatchers.IO) {
@@ -213,6 +388,160 @@ class BilibiliApi(
         val durationSec: Int
     ) {
         fun allCandidateUrls(): List<String> = (listOf(mp4Url) + backupUrls).filter { it.isNotBlank() }.distinct()
+    }
+
+    data class DashStreamInfo(
+        val videoUrl: String,
+        val videoBackupUrls: List<String>,
+        val audioUrl: String,
+        val audioBackupUrls: List<String>,
+        val videoEstBytes: Long,
+        val audioEstBytes: Long,
+        val qualityId: Int,
+        val qualityLabel: String,
+        val durationSec: Int
+    ) {
+        fun allVideoUrls(): List<String> = (listOf(videoUrl) + videoBackupUrls).filter { it.isNotBlank() }.distinct()
+        fun allAudioUrls(): List<String> = (listOf(audioUrl) + audioBackupUrls).filter { it.isNotBlank() }.distinct()
+    }
+
+    /**
+     * Resolves high-definition DASH video+audio streams (up to 1080P when logged in, 720P as guest).
+     * Strictly prefers H.264 (AVC, codecid=7) for 100% Android TV hardware decode + MediaMuxer compatibility.
+     */
+    suspend fun resolveBestDashStream(bvid: String): DashStreamInfo? = withContext(Dispatchers.IO) {
+        var cookie = ensureCookie()
+        var (cid, durationSec) = resolveCidAndDuration(bvid, cookie)
+        if (cid == 0L) {
+            cookie = ensureCookie(forceRefresh = true)
+            val retried = resolveCidAndDuration(bvid, cookie)
+            cid = retried.first
+            durationSec = retried.second
+        }
+        if (cid == 0L) return@withContext null
+
+        val targetQn = if (isLoggedIn()) "80" else "64"
+        val maxQualityId = if (isLoggedIn()) 80 else 64
+        val dashUrls = mutableListOf<String>()
+        ensureWbiMixinKey()?.let { mixin ->
+            val q = buildWbiQuery(
+                mapOf(
+                    "bvid" to bvid,
+                    "cid" to cid.toString(),
+                    "qn" to targetQn,
+                    "fnval" to "16",
+                    "fourk" to "0"
+                ),
+                mixin
+            )
+            dashUrls.add("https://api.bilibili.com/x/player/wbi/playurl?$q")
+        }
+        dashUrls.add("https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&qn=$targetQn&fnval=16&fourk=0")
+
+        for (url in dashUrls) {
+            val dash = tryFetchBestDash(url, cookie, durationSec, maxQualityId)
+            if (dash != null) {
+                Log.i(TAG, "Resolved DASH ${dash.qualityLabel} (qn=${dash.qualityId}) for $bvid (loggedIn=${isLoggedIn()})")
+                return@withContext dash
+            }
+        }
+        null
+    }
+
+    private fun tryFetchBestDash(
+        url: String,
+        cookie: String,
+        durationSec: Int,
+        maxQualityId: Int
+    ): DashStreamInfo? {
+        return runCatching {
+            okHttpClient.newCall(buildApiRequest(url, cookie)).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val root = JSONObject(resp.body?.string().orEmpty())
+                if (root.optInt("code", -1) != 0) return null
+                val data = root.optJSONObject("data") ?: return null
+                val dash = data.optJSONObject("dash") ?: return null
+                val videos = dash.optJSONArray("video") ?: return null
+                val audios = dash.optJSONArray("audio") ?: return null
+                if (videos.length() == 0 || audios.length() == 0) return null
+
+                val actualDur = dash.optInt("duration", durationSec).takeIf { it > 0 } ?: durationSec
+
+                // Collect H.264 (codecid=7) candidates first, then HEVC (codecid=12); skip AV1 (13) for MediaMuxer safety
+                val avcList = mutableListOf<JSONObject>()
+                val hevcList = mutableListOf<JSONObject>()
+                for (i in 0 until videos.length()) {
+                    val v = videos.optJSONObject(i) ?: continue
+                    val qid = v.optInt("id", 0)
+                    if (qid <= 0 || qid > maxQualityId) continue
+                    val codecid = v.optInt("codecid", 0)
+                    val codecs = v.optString("codecs", "").lowercase()
+                    when {
+                        codecid == 7 || codecs.startsWith("avc1") -> avcList.add(v)
+                        codecid == 12 || codecs.startsWith("hev1") || codecs.startsWith("hvc1") -> hevcList.add(v)
+                    }
+                }
+                val pool = when {
+                    avcList.isNotEmpty() -> avcList
+                    hevcList.isNotEmpty() -> hevcList
+                    else -> return null
+                }
+                val bestVideo = pool.maxWithOrNull(
+                    compareBy<JSONObject> { it.optInt("id", 0) }.thenBy { it.optLong("bandwidth", 0L) }
+                ) ?: return null
+
+                var bestAudio = audios.getJSONObject(0)
+                var bestAudioBw = bestAudio.optLong("bandwidth", 0L)
+                for (i in 1 until audios.length()) {
+                    val a = audios.getJSONObject(i)
+                    val bw = a.optLong("bandwidth", 0L)
+                    if (bw > bestAudioBw) {
+                        bestAudioBw = bw
+                        bestAudio = a
+                    }
+                }
+
+                val vUrl = bestVideo.optString("baseUrl").ifBlank { bestVideo.optString("base_url") }
+                val aUrl = bestAudio.optString("baseUrl").ifBlank { bestAudio.optString("base_url") }
+                if (vUrl.isBlank() || aUrl.isBlank()) return null
+
+                val vBackups = extractBackupUrls(bestVideo)
+                val aBackups = extractBackupUrls(bestAudio)
+                val qid = bestVideo.optInt("id", 64)
+                val qLabel = when {
+                    qid >= 80 -> "1080P"
+                    qid >= 64 -> "720P"
+                    qid >= 32 -> "480P"
+                    else -> "360P"
+                }
+                val vBw = bestVideo.optLong("bandwidth", 0L)
+                val vEst = if (actualDur > 0 && vBw > 0) (vBw * actualDur) / 8L else 25_000_000L
+                val aEst = if (actualDur > 0 && bestAudioBw > 0) (bestAudioBw * actualDur) / 8L else 3_500_000L
+
+                DashStreamInfo(
+                    videoUrl = vUrl,
+                    videoBackupUrls = vBackups,
+                    audioUrl = aUrl,
+                    audioBackupUrls = aBackups,
+                    videoEstBytes = vEst,
+                    audioEstBytes = aEst,
+                    qualityId = qid,
+                    qualityLabel = qLabel,
+                    durationSec = actualDur
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun extractBackupUrls(obj: JSONObject): List<String> {
+        val list = mutableListOf<String>()
+        val arr = obj.optJSONArray("backupUrl") ?: obj.optJSONArray("backup_url")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { list.add(it) }
+            }
+        }
+        return list
     }
 
     private suspend fun resolveCidAndDuration(bvid: String, cookie: String): Pair<Long, Int> {

@@ -31,7 +31,7 @@ class WildKtvApp : Application() {
     override fun onCreate() {
         super.onCreate()
         database = KtvDatabase.getInstance(this)
-        bilibiliApi = BilibiliApi()
+        bilibiliApi = BilibiliApi(this)
         lyricsApi = LyricsApi(bilibiliApi.okHttpClient)
         downloader = SongDownloader(this, database.ktvDao(), bilibiliApi, lyricsApi)
         audioProcessor = KtvAudioProcessor()

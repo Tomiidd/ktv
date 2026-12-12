@@ -13,12 +13,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,6 +30,8 @@ import com.wildktv.app.data.MigrationState
 import com.wildktv.app.data.ScoringMode
 import com.wildktv.app.data.StorageTarget
 import com.wildktv.app.data.UsbVolumeInfo
+import com.wildktv.app.network.BiliAccountInfo
+import com.wildktv.app.network.BiliQrSession
 import com.wildktv.app.ui.theme.*
 
 @Composable
@@ -40,6 +46,9 @@ fun HotspotQrPane(
     usbSongCount: Int,
     localSongCount: Int,
     migrationState: MigrationState?,
+    biliAccount: BiliAccountInfo,
+    biliQrSession: BiliQrSession?,
+    biliQrStatus: String,
     generateQr: (String) -> Bitmap?,
     onToggleServer: () -> Unit,
     onRefreshIp: () -> Unit,
@@ -48,7 +57,10 @@ fun HotspotQrPane(
     onSelectStorageTarget: (StorageTarget) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onRefreshUsb: () -> Unit,
-    onMigrateLocalToUsb: () -> Unit
+    onMigrateLocalToUsb: () -> Unit,
+    onStartBiliQrLogin: () -> Unit,
+    onCancelBiliQrLogin: () -> Unit,
+    onLogoutBili: () -> Unit
 ) {
     val primaryUrl = hostUrls.firstOrNull()
     val qrBitmap = remember(primaryUrl) { primaryUrl?.let { generateQr(it) } }
@@ -127,7 +139,65 @@ fun HotspotQrPane(
                 Spacer(Modifier.height(8.dp))
                 Text("未检测到局域网/热点 IP", color = Color.White, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
-                Text("请开启红米 K20 Pro 的「个人热点」或连接 Wi-Fi，然后点击上方「刷新IP」。", color = KtvTextSecondary, fontSize = 12.sp)
+                Text("请开启设备「个人热点」或连接 Wi-Fi，然后点击上方「刷新IP」。", color = KtvTextSecondary, fontSize = 12.sp)
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            Spacer(Modifier.height(12.dp))
+
+            // Optional Bilibili Account Login Card (Unlocks 1080P HD)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (biliAccount.isLoggedIn) Color(0xFF102A22) else KtvSurfaceElevated)
+                    .border(
+                        1.dp,
+                        if (biliAccount.isLoggedIn) KtvGreen.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.HighQuality,
+                            contentDescription = null,
+                            tint = if (biliAccount.isLoggedIn) KtvGreen else KtvNeonPink,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            "B 站高清画质解锁（可选）",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (biliAccount.isLoggedIn) {
+                        SmallPillButton("退出登录", Color(0xFF475569), onClick = onLogoutBili)
+                    } else {
+                        SmallPillButton("扫码登录 1080P", KtvNeonPink, onClick = onStartBiliQrLogin)
+                    }
+                }
+                Text(
+                    text = if (biliAccount.isLoggedIn) {
+                        "已登录：${biliAccount.uname} · 在线播放与下载已解锁真 1080P 超清画质！"
+                    } else {
+                        "当前为免登录 720P DASH 高清模式；用普通免费 B 站账号扫码登录一次，即可永久解锁真 1080P 超清画质。"
+                    },
+                    color = if (biliAccount.isLoggedIn) KtvGreen else KtvTextSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
             }
         }
 
@@ -394,5 +464,103 @@ fun HotspotQrPane(
                 )
             }
         }
+    }
+
+    // Bilibili QR Login Dialog (TV-remote friendly)
+    if (biliQrSession != null || biliQrStatus.isNotBlank()) {
+        val loginQrBitmap = remember(biliQrSession?.qrUrl) {
+            biliQrSession?.qrUrl?.let { generateQr(it) }
+        }
+        val closeFocusRequester = remember { FocusRequester() }
+        AlertDialog(
+            onDismissRequest = onCancelBiliQrLogin,
+            containerColor = KtvSurface,
+            title = {
+                Text(
+                    "手机 B 站扫码登录（解锁 1080P）",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (loginQrBitmap != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(196.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White)
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = loginQrBitmap.asImageBitmap(),
+                                contentDescription = "B站登录二维码",
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.size(196.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = KtvNeonPink)
+                        }
+                    }
+                    Text(
+                        biliQrStatus.ifBlank { "请打开手机「哔哩哔哩」App 扫一扫" },
+                        color = KtvNeonCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "普通免费账号即可解锁 1080P（无需大会员），登录凭据仅保存在本机。",
+                        color = KtvTextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            dismissButton = {
+                val windowInfo = LocalWindowInfo.current
+                LaunchedEffect(windowInfo.isWindowFocused) {
+                    if (windowInfo.isWindowFocused) {
+                        kotlinx.coroutines.delay(30)
+                        runCatching { closeFocusRequester.requestFocus() }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(KtvSurfaceElevated)
+                        .focusRequester(closeFocusRequester)
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            onClick = onCancelBiliQrLogin
+                        )
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("取消", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(KtvNeonPink)
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            onClick = onStartBiliQrLogin
+                        )
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("刷新二维码", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }
