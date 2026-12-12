@@ -26,7 +26,7 @@
   .title{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sub{font-size:12px;color:#94a3b8;margin-top:4px}
   .actions{display:flex;gap:6px;flex-shrink:0}
-  .ctrl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+  .ctrl-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:16px}
   .ctrl-btn{background:#1d1738;border:1px solid #ffffff1a;padding:14px 8px;border-radius:12px;text-align:center;font-size:13px;color:#fff}
   .cheers{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   .cheers button{background:#231b45;font-size:14px;padding:8px 12px}
@@ -70,8 +70,6 @@
     <div class="ctrl-btn" onclick="ctrl('skip')">⏭ 切歌</div>
     <div class="ctrl-btn" onclick="ctrl('replay')">🔁 重唱</div>
     <div class="ctrl-btn" onclick="ctrl('vocal_mode')">🎙 原唱/伴奏</div>
-    <div class="ctrl-btn" onclick="ctrl('key_down')">♭ 降调</div>
-    <div class="ctrl-btn" onclick="ctrl('key_up')">♯ 升调</div>
   </div>
   <div class="search-bar">
     <input id="dmText" placeholder="发一句弹幕到大屏上...">
@@ -101,7 +99,7 @@ async function refreshState(){
   try{
     const r = await fetch('/api/state'); const d = await r.json();
     document.getElementById('nowPlaying').textContent = d.title ? ('正在唱：'+d.title+' - '+d.artist) : '当前空闲，快来点歌！';
-    document.getElementById('modeBadge').textContent = (d.vocalMode||'') + (d.keyShift ? (' '+(d.keyShift>0?'+':'')+d.keyShift+'调') : '');
+    document.getElementById('modeBadge').textContent = d.vocalMode || '';
     const ql = document.getElementById('queueList');
     if(!d.queue || !d.queue.length){ql.innerHTML='<div class="sub" style="text-align:center;padding:24px">队列空空如也</div>';return;}
     ql.innerHTML = d.queue.map((q,idx)=>`<div class="card"><div class="meta"><div class="title">${idx+1}. ${esc(q.title)}</div><div class="sub">${esc(q.artist)} · ${esc(q.orderedBy)}</div></div><div class="actions"><button class="sec" onclick="pin(${q.queueId})">顶</button><button class="sec" onclick="delQ(${q.queueId})">删</button></div></div>`).join('');

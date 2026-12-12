@@ -1,11 +1,13 @@
 package com.wildktv.app.ui
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +30,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -57,12 +60,14 @@ import kotlinx.coroutines.delay
 fun PlayerOverlayScreen(
     player: ExoPlayer,
     nowPlaying: NowPlayingUi,
-    nextUp: QueueItemEntity?,
+    upcomingQueue: List<QueueItemEntity>,
     liveScoring: LiveScoringState,
     scoringMode: ScoringMode,
     aiState: AiSeparationState?,
     danmakuList: List<DanmakuMessage>,
     scoreSummary: ScoreSummary?,
+    qrUrl: String?,
+    generateQr: (String) -> Bitmap?,
     onExitFullScreen: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkip: () -> Unit,
@@ -83,6 +88,7 @@ fun PlayerOverlayScreen(
     var lyricQueryInput by remember(nowPlaying.songId) {
         mutableStateOf(com.wildktv.app.network.LyricsApi.cleanForLyrics(nowPlaying.title))
     }
+    val qrBitmap = remember(qrUrl) { qrUrl?.let { generateQr(it) } }
 
     val rootFocusRequester = remember { FocusRequester() }
     val vocalFocusRequester = remember { FocusRequester() }
@@ -200,7 +206,7 @@ fun PlayerOverlayScreen(
             }
         }
 
-        // 3. Top KTV HUD: Song info + Next up + Live Scoring Meter
+        // 3. Top KTV HUD: Song info + Upcoming 5 Queue + Live Scoring + Always-on Scan-to-Order QR
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -209,26 +215,26 @@ fun PlayerOverlayScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            // Left: Back to Console + Title
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(KtvNeonPink)
-                        .tvFocusable(
-                            shape = RoundedCornerShape(22.dp),
-                            onFocused = { keepControlsAlive() },
-                            onClick = onExitFullScreen
-                        )
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Default.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text("点歌台", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            // Left: Back to Console + Title + Next 5 Songs Queue
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(KtvNeonPink)
+                            .tvFocusable(
+                                shape = RoundedCornerShape(22.dp),
+                                onFocused = { keepControlsAlive() },
+                                onClick = onExitFullScreen
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text("点歌台", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
                     }
-                }
 
-                Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             nowPlaying.title.ifBlank { "未播放" },
@@ -252,18 +258,97 @@ fun PlayerOverlayScreen(
                             )
                         }
                     }
-                    Text(
-                        nextUp?.let { "下一首：${it.title} (${it.artist})" } ?: "下一首：待点歌（可随时点左上角点歌台）",
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 11.sp,
-                        maxLines = 1
-                    )
+                }
+
+                // Upcoming 5 Songs List (KTV-style translucent strip)
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 210.dp, max = 320.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (upcomingQueue.isEmpty()) {
+                        Text(
+                            "接下来：待点歌（微信扫码或点左上角点歌）",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Text(
+                            "接下来播放（按顺序前 ${upcomingQueue.size} 首）",
+                            color = KtvNeonCyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        upcomingQueue.take(5).forEachIndexed { idx, item ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    "${idx + 1}.",
+                                    color = if (idx == 0) KtvGold else KtvTextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    if (item.artist.isNotBlank()) "${item.title} - ${item.artist}" else item.title,
+                                    color = if (idx == 0) Color.White else Color.White.copy(alpha = 0.78f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // Right: Live V2 KTV Scoring Dashboard
-            if (scoringMode != ScoringMode.OFF) {
-                LiveScoringHud(liveScoring = liveScoring)
+            // Right: Live KTV Scoring Dashboard + Always-on Scan-to-Order QR Code
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (scoringMode != ScoringMode.OFF) {
+                    LiveScoringHud(liveScoring = liveScoring)
+                }
+                if (qrBitmap != null) {
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .border(1.dp, KtvNeonCyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(74.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White)
+                                .padding(4.dp)
+                        ) {
+                            Image(
+                                bitmap = qrBitmap.asImageBitmap(),
+                                contentDescription = "扫码点歌",
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "扫码点歌",
+                            color = KtvNeonCyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
 
@@ -272,7 +357,7 @@ fun PlayerOverlayScreen(
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 74.dp, end = 20.dp),
+                    .padding(top = 124.dp, end = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.End
             ) {
