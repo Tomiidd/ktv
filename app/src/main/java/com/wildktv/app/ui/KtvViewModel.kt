@@ -153,6 +153,9 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     private val _isFullScreenPlayer = MutableStateFlow(false)
     val isFullScreenPlayer: StateFlow<Boolean> = _isFullScreenPlayer.asStateFlow()
 
+    private val _isLoopEnabled = MutableStateFlow(false)
+    val isLoopEnabled: StateFlow<Boolean> = _isLoopEnabled.asStateFlow()
+
     private val _nowPlaying = MutableStateFlow(NowPlayingUi())
     val nowPlaying: StateFlow<NowPlayingUi> = _nowPlaying.asStateFlow()
 
@@ -794,7 +797,52 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         }
     }
 
-    fun playNextFromQueue(showScoreModalIfEligible: Boolean = false) {
+    fun toggleLoopPlayback() {
+        val next = !_isLoopEnabled.value
+        _isLoopEnabled.value = next
+        showToast(if (next) "循环播放：已开启（唱完自动循环）" else "循环播放：已关闭")
+    }
+
+    fun shuffleOfflineLibraryToQueue() {
+        viewModelScope.launch {
+            val allOffline = withContext(Dispatchers.IO) {
+                PortableLibraryHelper.mergeWithoutDuplicates(dao.getDownloadedSongsSync(), usbSongs.value)
+            }
+            if (allOffline.isEmpty()) {
+                showToast("离线曲库暂无歌曲，请先插 U 盘或下载歌曲")
+                return@launch
+            }
+            val currentId = currentSongEntity?.id
+            val shuffled = allOffline.shuffled().let { list ->
+                // If something is currently playing, push it to the end so we don't immediately repeat it
+                if (!currentId.isNullOrBlank() && list.size > 1) {
+                    list.filter { it.id != currentId } + list.filter { it.id == currentId }
+                } else list
+            }
+            dao.clearQueue()
+            val basePos = System.currentTimeMillis()
+            shuffled.forEachIndexed { idx, song ->
+                dao.insertQueueItem(
+                    QueueItemEntity(
+                        songId = song.id,
+                        title = song.title,
+                        artist = song.artist,
+                        coverUrl = song.localCoverPath ?: song.coverUrl,
+                        durationSec = song.durationSec,
+                        sourceBvid = song.sourceBvid,
+                        orderedBy = "离线随机",
+                        position = basePos + idx
+                    )
+                )
+            }
+            showToast("已随机排列 ${shuffled.size} 首离线歌曲到队列")
+            if (_nowPlaying.value.songId.isBlank()) {
+                playNextFromQueue(showScoreModalIfEligible = false)
+            }
+        }
+    }
+
+    fun playNextFromQueue(showScoreModalIfEligible: Boolean = false, isAutoAdvance: Boolean = false) {
         viewModelScope.launch {
             val cur = currentSongEntity
             if (showScoreModalIfEligible && cur != null) {
@@ -805,6 +853,11 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
             val items = dao.getQueueSync()
             if (items.isEmpty()) {
+                if (_isLoopEnabled.value && isAutoAdvance && cur != null) {
+                    // Single-song loop when queue is empty
+                    replayCurrent()
+                    return@launch
+                }
                 player.stop()
                 currentSongEntity = null
                 currentQueueId = null
@@ -823,6 +876,23 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 }
                 showToast("已点队列全部唱完啦，快来点新歌！")
                 return@launch
+            }
+
+            // When Loop mode is ON, rotate the finished/skipped song to the back of the queue
+            if (_isLoopEnabled.value && cur != null) {
+                val maxPos = items.maxOfOrNull { it.position } ?: System.currentTimeMillis()
+                dao.insertQueueItem(
+                    QueueItemEntity(
+                        songId = cur.id,
+                        title = cur.title,
+                        artist = cur.artist,
+                        coverUrl = cur.localCoverPath ?: cur.coverUrl,
+                        durationSec = cur.durationSec,
+                        sourceBvid = cur.sourceBvid,
+                        orderedBy = "循环队列",
+                        position = maxPos + 1000L
+                    )
+                )
             }
 
             val nextItem = items.first()
@@ -991,11 +1061,18 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             if (cur != null) {
                 val summary = finalizeCurrentScore(cur)
                 if (summary != null) {
-                    // Pause 6 seconds on celebration modal, or let user tap "下一首"
+                    if (_isLoopEnabled.value) {
+                        // In loop mode, log the score & auto-advance so continuous playback never stalls
+                        _scoreSummary.value = null
+                        showToast("《${cur.title}》得分 ${summary.totalScore}（${summary.rank}）· 循环下一首")
+                        playNextFromQueue(showScoreModalIfEligible = false, isAutoAdvance = true)
+                        return@launch
+                    }
+                    // Pause on celebration modal so singer can tap "再唱一遍" or "下一首"
                     return@launch
                 }
             }
-            playNextFromQueue(showScoreModalIfEligible = false)
+            playNextFromQueue(showScoreModalIfEligible = false, isAutoAdvance = true)
         }
     }
 
@@ -1258,6 +1335,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             .put("isPlaying", np.isPlaying)
             .put("vocalMode", np.vocalMode.shortLabel)
             .put("keyShift", np.keyShift)
+            .put("loopEnabled", _isLoopEnabled.value)
             .put("score", liveScoring.value.currentScore)
     }
 
@@ -1301,6 +1379,8 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 "skip" -> playNextFromQueue(showScoreModalIfEligible = false)
                 "replay" -> replayCurrent()
                 "vocal_mode" -> cycleVocalMode()
+                "shuffle_offline" -> shuffleOfflineLibraryToQueue()
+                "toggle_loop" -> toggleLoopPlayback()
                 "key_up" -> adjustKeyShift(1)
                 "key_down" -> adjustKeyShift(-1)
             }

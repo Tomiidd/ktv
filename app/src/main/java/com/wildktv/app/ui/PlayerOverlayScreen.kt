@@ -67,6 +67,7 @@ fun PlayerOverlayScreen(
     player: ExoPlayer,
     nowPlaying: NowPlayingUi,
     upcomingQueue: List<QueueItemEntity>,
+    isLoopEnabled: Boolean,
     liveScoring: LiveScoringState,
     scoringMode: ScoringMode,
     aiState: AiSeparationState?,
@@ -314,6 +315,21 @@ fun PlayerOverlayScreen(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                        if (isLoopEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(KtvGold.copy(alpha = 0.24f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    "循环中",
+                                    color = KtvGold,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

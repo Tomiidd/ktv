@@ -47,6 +47,7 @@ fun KtvMainScreen(
 ) {
     val selectedTab by vm.selectedTab.collectAsState()
     val isFullScreen by vm.isFullScreenPlayer.collectAsState()
+    val isLoopEnabled by vm.isLoopEnabled.collectAsState()
     val nowPlaying by vm.nowPlaying.collectAsState()
     val downloadedSongs by vm.downloadedSongs.collectAsState()
     val usbSongs by vm.usbSongs.collectAsState()
@@ -366,10 +367,13 @@ fun KtvMainScreen(
                         KtvTab.QUEUE -> QueueAndHistoryPane(
                             queue = queue,
                             topScores = topScores,
+                            isLoopEnabled = isLoopEnabled,
                             onPin = vm::pinQueueItem,
                             onRemove = vm::removeQueueItem,
                             onClearQueue = vm::clearQueue,
-                            onSkipNext = { vm.playNextFromQueue(showScoreModalIfEligible = false) }
+                            onSkipNext = { vm.playNextFromQueue(showScoreModalIfEligible = false) },
+                            onShuffleOffline = vm::shuffleOfflineLibraryToQueue,
+                            onToggleLoop = vm::toggleLoopPlayback
                         )
                         KtvTab.HOTSPOT -> HotspotQrPane(
                             isServerRunning = isServerRunning,
@@ -409,6 +413,7 @@ fun KtvMainScreen(
                 player = vm.player,
                 nowPlaying = nowPlaying,
                 upcomingQueue = queue.take(5),
+                isLoopEnabled = isLoopEnabled,
                 liveScoring = liveScoring,
                 scoringMode = scoringMode,
                 aiState = aiSeparationState,

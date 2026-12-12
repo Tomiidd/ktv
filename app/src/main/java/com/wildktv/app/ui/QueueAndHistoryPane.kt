@@ -27,10 +27,13 @@ import com.wildktv.app.ui.theme.*
 fun QueueAndHistoryPane(
     queue: List<QueueItemEntity>,
     topScores: List<ScoreRecordEntity>,
+    isLoopEnabled: Boolean,
     onPin: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onClearQueue: () -> Unit,
-    onSkipNext: () -> Unit
+    onSkipNext: () -> Unit,
+    onShuffleOffline: () -> Unit,
+    onToggleLoop: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -57,8 +60,14 @@ fun QueueAndHistoryPane(
                     Icon(Icons.Default.QueueMusic, contentDescription = null, tint = KtvNeonPink)
                     Text("已点歌曲队列（${queue.size}）", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallPillButton("切下一首", KtvNeonCyan.copy(alpha = 0.85f), onClick = onSkipNext)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallPillButton("随机播", KtvNeonPink, onClick = onShuffleOffline)
+                    SmallPillButton(
+                        if (isLoopEnabled) "循环:开" else "循环:关",
+                        if (isLoopEnabled) KtvNeonCyan.copy(alpha = 0.85f) else KtvSurfaceElevated,
+                        onClick = onToggleLoop
+                    )
+                    SmallPillButton("切歌", KtvViolet, onClick = onSkipNext)
                     if (queue.isNotEmpty()) {
                         SmallPillButton("清空", Color(0xFF475569), onClick = onClearQueue)
                     }
