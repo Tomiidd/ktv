@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -92,16 +93,20 @@ fun PlayerOverlayScreen(
 
     val rootFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val consoleButtonFocusRequester = remember { FocusRequester() }
+    var isBottomBarFocused by remember { mutableStateOf(false) }
     val keepControlsAlive = {
         showControls = true
         lastTouchTime = System.currentTimeMillis()
     }
 
-    // TV remote Back button cleanly returns to song console instead of exiting the app
+    // Option A two-stage TV remote Back:
+    // 1st Back hides bottom control bar if open; 2nd Back (when bar hidden) returns to console menu.
     BackHandler(enabled = true) {
         when {
             showLyricSearchDialog -> showLyricSearchDialog = false
             scoreSummary != null -> onDismissScoreNext()
+            showControls -> showControls = false
             else -> onExitFullScreen()
         }
     }
@@ -123,6 +128,7 @@ fun PlayerOverlayScreen(
             delay(80)
             runCatching { playPauseFocusRequester.requestFocus() }
         } else {
+            isBottomBarFocused = false
             runCatching { rootFocusRequester.requestFocus() }
         }
     }
@@ -134,6 +140,7 @@ fun PlayerOverlayScreen(
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
+                if (showLyricSearchDialog || scoreSummary != null) return@onPreviewKeyEvent false
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val k = keyEvent.key
                 val isNavOrOk = k == Key.DirectionUp || k == Key.DirectionDown ||
@@ -146,9 +153,23 @@ fun PlayerOverlayScreen(
                         return@onPreviewKeyEvent true
                     } else {
                         lastTouchTime = System.currentTimeMillis()
-                        if (k == Key.Menu) {
-                            runCatching { playPauseFocusRequester.requestFocus() }
-                            return@onPreviewKeyEvent true
+                        when {
+                            k == Key.DirectionDown && isBottomBarFocused -> {
+                                showControls = false
+                                return@onPreviewKeyEvent true
+                            }
+                            k == Key.DirectionDown && !isBottomBarFocused -> {
+                                runCatching { playPauseFocusRequester.requestFocus() }
+                                return@onPreviewKeyEvent true
+                            }
+                            k == Key.DirectionUp && isBottomBarFocused -> {
+                                runCatching { consoleButtonFocusRequester.requestFocus() }
+                                return@onPreviewKeyEvent true
+                            }
+                            k == Key.Menu -> {
+                                runCatching { playPauseFocusRequester.requestFocus() }
+                                return@onPreviewKeyEvent true
+                            }
                         }
                     }
                 }
@@ -220,6 +241,7 @@ fun PlayerOverlayScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         modifier = Modifier
+                            .focusRequester(consoleButtonFocusRequester)
                             .clip(RoundedCornerShape(22.dp))
                             .background(KtvNeonPink)
                             .tvFocusable(
@@ -419,6 +441,7 @@ fun PlayerOverlayScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { isBottomBarFocused = it.hasFocus }
                     .background(
                         Brush.verticalGradient(
                             listOf(Color.Transparent, Color(0xEB0B0718))
@@ -557,7 +580,7 @@ fun PlayerOverlayScreen(
 
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "遥控器操作：按任意方向键唤出控制栏 · 左右选「原唱/伴奏」「歌词开关」· 确认键切换 · 返回键回点歌台",
+                    "遥控器：左右选按钮 · 确认键操作 · 再按↓或返回键隐藏本栏 · 隐藏后再按返回回点歌台",
                     color = Color.White.copy(alpha = 0.55f),
                     fontSize = 10.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
