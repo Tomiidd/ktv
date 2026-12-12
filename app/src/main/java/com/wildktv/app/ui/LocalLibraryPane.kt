@@ -21,6 +21,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -318,10 +319,6 @@ fun LocalLibraryPane(
 
     pendingDeleteSong?.let { target ->
         val cancelFocusRequester = remember { FocusRequester() }
-        LaunchedEffect(target.id) {
-            kotlinx.coroutines.delay(50)
-            runCatching { cancelFocusRequester.requestFocus() }
-        }
         AlertDialog(
             onDismissRequest = { pendingDeleteSong = null },
             containerColor = KtvSurface,
@@ -343,11 +340,18 @@ fun LocalLibraryPane(
                 )
             },
             dismissButton = {
+                val windowInfo = LocalWindowInfo.current
+                LaunchedEffect(windowInfo.isWindowFocused) {
+                    if (windowInfo.isWindowFocused) {
+                        kotlinx.coroutines.delay(30)
+                        runCatching { cancelFocusRequester.requestFocus() }
+                    }
+                }
                 Box(
                     modifier = Modifier
-                        .focusRequester(cancelFocusRequester)
                         .clip(RoundedCornerShape(10.dp))
                         .background(KtvSurfaceElevated)
+                        .focusRequester(cancelFocusRequester)
                         .tvFocusable(
                             shape = RoundedCornerShape(10.dp),
                             onClick = { pendingDeleteSong = null }
