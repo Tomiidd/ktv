@@ -917,6 +917,18 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     }
 
     // --- Player Controls ---
+    fun pauseForBackground() {
+        if (player.isPlaying) {
+            player.pause()
+        }
+        scoringEngine.stopSession()
+    }
+
+    fun stopPlaybackCompletely() {
+        player.stop()
+        scoringEngine.stopSession()
+    }
+
     fun togglePlayPause() {
         if (_nowPlaying.value.songId.isBlank()) {
             playNextFromQueue(showScoreModalIfEligible = false)
@@ -924,8 +936,12 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         }
         if (player.isPlaying) {
             player.pause()
+            scoringEngine.stopSession()
         } else {
             player.play()
+            if (_scoringMode.value != ScoringMode.OFF) {
+                scoringEngine.startSession(_scoringMode.value, _hasMicPermission.value)
+            }
         }
     }
 

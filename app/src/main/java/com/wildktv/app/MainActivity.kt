@@ -112,7 +112,15 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshUsbStorage(announce = false)
     }
 
+    override fun onStop() {
+        super.onStop()
+        viewModel.pauseForBackground()
+    }
+
     override fun onDestroy() {
+        if (isFinishing) {
+            viewModel.stopPlaybackCompletely()
+        }
         runCatching { unregisterReceiver(usbMediaReceiver) }
         super.onDestroy()
     }
