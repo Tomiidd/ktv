@@ -1453,6 +1453,13 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     override fun remoteControl(action: String) {
         viewModelScope.launch(Dispatchers.Main) {
             when (action) {
+                "start_play" -> {
+                    if (_nowPlaying.value.songId.isBlank()) {
+                        playNextFromQueue(showScoreModalIfEligible = false)
+                    } else if (!player.isPlaying) {
+                        togglePlayPause()
+                    }
+                }
                 "toggle_pause" -> togglePlayPause()
                 "skip" -> playNextFromQueue(showScoreModalIfEligible = false)
                 "replay" -> replayCurrent()

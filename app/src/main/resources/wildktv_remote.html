@@ -70,8 +70,8 @@
 </div>
 
 <div class="panel" id="p2">
-  <div style="margin-bottom:12px">
-    <button class="cyan" style="width:100%;padding:10px 8px" onclick="ctrl('skip')">▶ 开始播 / 切歌</button>
+  <div id="startPlayBox" style="margin-bottom:12px">
+    <button class="cyan" style="width:100%;padding:10px 8px" onclick="startPlay()">▶ 开始播放</button>
   </div>
   <div id="queueList"></div>
 </div>
@@ -112,6 +112,8 @@ async function refreshState(){
     const r = await fetch('/api/state'); const d = await r.json();
     document.getElementById('nowPlaying').textContent = d.title ? ('正在唱：'+d.title+' - '+d.artist) : '当前空闲，快来点歌！';
     document.getElementById('modeBadge').textContent = (d.vocalMode || '') + (d.loopEnabled ? ' · 🔀随机循环' : '');
+    const spb = document.getElementById('startPlayBox');
+    if(spb) spb.style.display = d.songId ? 'none' : 'block';
     const ql = document.getElementById('queueList');
     if(!d.queue || !d.queue.length){
       ql.innerHTML = d.loopEnabled
@@ -175,6 +177,7 @@ async function addOnline(i,dl){
 async function pin(id){await fetch('/api/queue/pin',{method:'POST',body:JSON.stringify({queueId:id})});toast('已置顶');refreshState();}
 async function delQ(id){await fetch('/api/queue/remove',{method:'POST',body:JSON.stringify({queueId:id})});toast('已移除');refreshState();}
 async function ctrl(a){await fetch('/api/control',{method:'POST',body:JSON.stringify({action:a})});toast('已发送指令');setTimeout(refreshState,300);}
+async function startPlay(){await fetch('/api/control',{method:'POST',body:JSON.stringify({action:'start_play'})});toast('已开始播放');setTimeout(refreshState,400);}
 async function sendDm(){const el=document.getElementById('dmText');if(!el.value.trim())return;await quickDm(el.value.trim());el.value='';}
 async function quickDm(text){await fetch('/api/danmaku',{method:'POST',body:JSON.stringify({text,sender:nick()})});toast('弹幕已发到大屏！');}
 function fmt(s){return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
