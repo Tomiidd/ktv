@@ -69,6 +69,8 @@ fun KtvMainScreen(
     val searchCategory by vm.searchCategory.collectAsState()
     val searchResults by vm.searchResults.collectAsState()
     val isSearching by vm.isSearching.collectAsState()
+    val isLoadingMoreSearch by vm.isLoadingMoreSearch.collectAsState()
+    val hasMoreSearch by vm.hasMoreSearch.collectAsState()
     val searchError by vm.searchError.collectAsState()
     val localFilter by vm.localFilter.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
@@ -344,6 +346,8 @@ fun KtvMainScreen(
                             category = searchCategory,
                             results = searchResults,
                             isSearching = isSearching,
+                            isLoadingMore = isLoadingMoreSearch,
+                            hasMore = hasMoreSearch,
                             errorText = searchError,
                             isOnline = isOnline,
                             downloadedIds = downloadedIds,
@@ -353,6 +357,7 @@ fun KtvMainScreen(
                             onQueryChange = vm::setSearchQuery,
                             onCategoryChange = vm::setSearchCategory,
                             onSearch = vm::performOnlineSearch,
+                            onLoadMore = vm::loadMoreOnlineSearch,
                             onPlayNow = { vm.playOrEnqueueOnline(it, playImmediately = true, alsoDownload = false) },
                             onEnqueueAndDownload = { vm.playOrEnqueueOnline(it, playImmediately = false, alsoDownload = true) },
                             onDownloadOnly = { vm.downloadTrack(it, autoEnqueue = false) },

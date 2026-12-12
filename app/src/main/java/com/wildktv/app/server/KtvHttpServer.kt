@@ -31,7 +31,7 @@ interface KtvRemoteBridge {
     fun getNowPlayingJson(): JSONObject
     suspend fun getQueueList(): List<QueueItemEntity>
     suspend fun getLocalSongs(): List<SongEntity>
-    suspend fun searchOnline(keyword: String): List<OnlineTrack>
+    suspend fun searchOnline(keyword: String, page: Int = 1, allMode: Boolean = false): List<OnlineTrack>
     suspend fun enqueueLocal(songId: String, orderedBy: String)
     suspend fun enqueueOnline(track: OnlineTrack, orderedBy: String, autoDownload: Boolean)
     suspend fun onRemotePinQueueItem(queueId: Long)
@@ -209,7 +209,9 @@ class KtvHttpServer(
                     }
                     method == "GET" && path == "/api/search" -> {
                         val q = queryParams["q"].orEmpty()
-                        val list = bridge.searchOnline(q)
+                        val page = queryParams["page"]?.toIntOrNull()?.coerceIn(1, 10) ?: 1
+                        val allMode = queryParams["cat"].equals("ALL", ignoreCase = true)
+                        val list = bridge.searchOnline(q, page, allMode)
                         val arr = JSONArray()
                         for (t in list) {
                             arr.put(

@@ -57,9 +57,16 @@
 <div class="panel" id="p1">
   <div class="search-bar">
     <input id="onlineQuery" placeholder="搜歌名/歌手（例：晴天 周杰伦）">
-    <button onclick="doSearch()">搜索</button>
+    <button onclick="doSearch(false)">搜索</button>
+  </div>
+  <div style="display:flex;gap:8px;margin-bottom:10px">
+    <button id="catKtv" style="flex:1;padding:7px" onclick="setCat(false)">KTV版优先</button>
+    <button id="catAll" class="sec" style="flex:1;padding:7px" onclick="setCat(true)">综合全搜</button>
   </div>
   <div id="onlineList"><div class="sub" style="text-align:center;padding:24px">联网即可搜歌并直接下载到主机缓存</div></div>
+  <div id="loadMoreBox" style="text-align:center;margin-top:10px;display:none">
+    <button class="sec" style="width:100%;padding:11px" onclick="doSearch(true)">加载更多结果</button>
+  </div>
 </div>
 
 <div class="panel" id="p2">
@@ -125,15 +132,36 @@ async function addLocal(id){
   await fetch('/api/queue/local',{method:'POST',body:JSON.stringify({songId:id,sender:nick()})});
   toast('已加入点歌队列！'); refreshState();
 }
-async function doSearch(){
+let searchPage = 1, searchAllCat = false;
+window._sr = [];
+function setCat(all){
+  searchAllCat = all;
+  document.getElementById('catKtv').className = all ? 'sec' : '';
+  document.getElementById('catAll').className = all ? '' : 'sec';
+  if(document.getElementById('onlineQuery').value.trim()) doSearch(false);
+}
+async function doSearch(loadMore){
   const q = document.getElementById('onlineQuery').value.trim(); if(!q) return;
-  const el = document.getElementById('onlineList'); el.innerHTML='<div class="sub" style="text-align:center;padding:20px">正在全网搜索 KTV 资源...</div>';
+  const el = document.getElementById('onlineList');
+  const moreBox = document.getElementById('loadMoreBox');
+  if(!loadMore){
+    searchPage = 1; window._sr = [];
+    el.innerHTML='<div class="sub" style="text-align:center;padding:20px">正在全网搜索 KTV 资源...</div>';
+    moreBox.style.display='none';
+  }else{
+    searchPage++;
+  }
   try{
-    const r = await fetch('/api/search?q='+encodeURIComponent(q)); const list = await r.json();
-    if(!list.length){el.innerHTML='<div class="sub" style="text-align:center;padding:20px">没有找到结果，换个关键词试试</div>';return;}
-    window._sr = list;
-    el.innerHTML = list.map((t,i)=>`<div class="card"><div class="meta"><div class="title">${t.isKtvLikely?'[KTV] ':''}${esc(t.cleanTitle)}</div><div class="sub">${esc(t.artist)} · ${fmt(t.durationSec)}</div></div><div class="actions"><button class="cyan" onclick="addOnline(${i},true)">点歌+缓存</button></div></div>`).join('');
-  }catch(e){el.innerHTML='<div class="sub" style="text-align:center;padding:20px">搜索失败，主机可能未联网</div>';}
+    const url = '/api/search?q='+encodeURIComponent(q)+'&page='+searchPage+(searchAllCat?'&cat=ALL':'');
+    const r = await fetch(url); const list = await r.json();
+    if(!loadMore && !list.length){el.innerHTML='<div class="sub" style="text-align:center;padding:20px">没有找到结果，点上方「综合全搜」或换关键词试试</div>';return;}
+    const seen = new Set(window._sr.map(x=>x.bvid));
+    const added = list.filter(x=>!seen.has(x.bvid));
+    window._sr = window._sr.concat(added);
+    el.innerHTML = window._sr.map((t,i)=>`<div class="card"><div class="meta"><div class="title">${t.isKtvLikely?'[KTV] ':''}${esc(t.cleanTitle)}</div><div class="sub">${esc(t.artist)} · ${fmt(t.durationSec)}</div></div><div class="actions"><button class="cyan" onclick="addOnline(${i},true)">点歌+缓存</button></div></div>`).join('');
+    moreBox.style.display = (added.length > 0 && searchPage < 8) ? 'block' : 'none';
+    if(loadMore && !added.length) toast('已经到底了，没有更多结果');
+  }catch(e){if(!loadMore) el.innerHTML='<div class="sub" style="text-align:center;padding:20px">搜索失败，主机可能未联网</div>';}
 }
 async function addOnline(i,dl){
   const t = window._sr[i];

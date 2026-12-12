@@ -174,6 +174,14 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
+    private val _isLoadingMoreSearch = MutableStateFlow(false)
+    val isLoadingMoreSearch: StateFlow<Boolean> = _isLoadingMoreSearch.asStateFlow()
+
+    private val _hasMoreSearch = MutableStateFlow(false)
+    val hasMoreSearch: StateFlow<Boolean> = _hasMoreSearch.asStateFlow()
+
+    private var currentSearchPage = 1
+
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
 
@@ -522,19 +530,52 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         _searchQuery.value = trimmed
+        currentSearchPage = 1
+        _hasMoreSearch.value = false
         viewModelScope.launch {
             _isSearching.value = true
             _searchError.value = null
             try {
-                val results = bilibiliApi.searchTracks(trimmed, _searchCategory.value)
+                val results = bilibiliApi.searchTracks(trimmed, _searchCategory.value, page = 1)
                 _searchResults.value = results
+                _hasMoreSearch.value = results.isNotEmpty()
                 if (results.isEmpty()) {
-                    _searchError.value = "未搜到相关 KTV 视频，换个歌名试试"
+                    _searchError.value = "未搜到相关视频，试试切到上方「综合搜歌」或换个关键词"
                 }
             } catch (e: Exception) {
                 _searchError.value = "网络搜索失败（离线时请切到「离线曲库」畅唱）"
             } finally {
                 _isSearching.value = false
+            }
+        }
+    }
+
+    fun loadMoreOnlineSearch() {
+        val q = _searchQuery.value.trim()
+        if (q.isEmpty() || _isSearching.value || _isLoadingMoreSearch.value || !_hasMoreSearch.value) return
+        val nextPage = currentSearchPage + 1
+        if (nextPage > 8) {
+            _hasMoreSearch.value = false
+            return
+        }
+        viewModelScope.launch {
+            _isLoadingMoreSearch.value = true
+            try {
+                val more = bilibiliApi.searchTracks(q, _searchCategory.value, page = nextPage)
+                val existingIds = _searchResults.value.map { it.bvid }.toHashSet()
+                val uniqueNew = more.filter { it.bvid !in existingIds }
+                if (uniqueNew.isEmpty()) {
+                    _hasMoreSearch.value = false
+                    showToast("已经到底了，没有更多结果（可试试「综合搜歌」）")
+                } else {
+                    currentSearchPage = nextPage
+                    _searchResults.value = _searchResults.value + uniqueNew
+                    _hasMoreSearch.value = nextPage < 8
+                }
+            } catch (e: Exception) {
+                showToast("加载更多失败，请稍后重试")
+            } finally {
+                _isLoadingMoreSearch.value = false
             }
         }
     }
@@ -1226,8 +1267,9 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         return PortableLibraryHelper.mergeWithoutDuplicates(dao.getDownloadedSongsSync(), usbSongs.value)
     }
 
-    override suspend fun searchOnline(keyword: String): List<OnlineTrack> {
-        return bilibiliApi.searchTracks(keyword, SearchCategory.KTV)
+    override suspend fun searchOnline(keyword: String, page: Int, allMode: Boolean): List<OnlineTrack> {
+        val cat = if (allMode) SearchCategory.ALL else SearchCategory.KTV
+        return bilibiliApi.searchTracks(keyword, cat, page = page)
     }
 
     override suspend fun enqueueLocal(songId: String, orderedBy: String) {

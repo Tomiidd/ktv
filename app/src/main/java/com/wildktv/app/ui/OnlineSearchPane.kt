@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -47,6 +48,8 @@ fun OnlineSearchPane(
     category: SearchCategory,
     results: List<OnlineTrack>,
     isSearching: Boolean,
+    isLoadingMore: Boolean,
+    hasMore: Boolean,
     errorText: String?,
     isOnline: Boolean,
     downloadedIds: Set<String>,
@@ -56,6 +59,7 @@ fun OnlineSearchPane(
     onQueryChange: (String) -> Unit,
     onCategoryChange: (SearchCategory) -> Unit,
     onSearch: (String) -> Unit,
+    onLoadMore: () -> Unit,
     onPlayNow: (OnlineTrack) -> Unit,
     onEnqueueAndDownload: (OnlineTrack) -> Unit,
     onDownloadOnly: (OnlineTrack) -> Unit,
@@ -290,6 +294,67 @@ fun OnlineSearchPane(
                             onDownloadOnly = { onDownloadOnly(track) },
                             onCancelDownload = { onCancelDownload(track.id) }
                         )
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isLoadingMore -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = KtvNeonCyan,
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text("正在加载下一页歌曲...", color = KtvTextSecondary, fontSize = 12.sp)
+                                    }
+                                }
+                                hasMore -> {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(KtvSurfaceElevated)
+                                                .border(1.dp, KtvNeonCyan.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                                                .tvFocusable(
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    onClick = onLoadMore
+                                                )
+                                                .padding(horizontal = 24.dp, vertical = 9.dp)
+                                        ) {
+                                            Text(
+                                                "加载更多结果（当前已显示 ${results.size} 首）",
+                                                color = KtvNeonCyan,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Text(
+                                            "若当前分类结果偏少，可切换上方「综合搜歌」扩大范围",
+                                            color = KtvTextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Text(
+                                        "已加载全部 ${results.size} 条结果 · 没找到想要的版本可点上方「综合搜歌」",
+                                        color = KtvTextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

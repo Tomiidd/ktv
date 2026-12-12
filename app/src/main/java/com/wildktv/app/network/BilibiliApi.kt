@@ -329,7 +329,7 @@ class BilibiliApi(
         }
 
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page=$page&page_size=24"
+        val url = "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=$encoded&page=$page&page_size=36"
 
         okHttpClient.newCall(buildApiRequest(url, cookie)).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
