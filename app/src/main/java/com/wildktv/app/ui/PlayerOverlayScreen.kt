@@ -32,6 +32,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.key.Key
@@ -40,6 +41,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -787,30 +790,43 @@ private fun KtvDualLineLyrics(
     val topProgress = if (activeIdx % 2 == 0) progress else 0f
     val bottomProgress = if (activeIdx % 2 == 1) progress else 0f
 
-    Column(
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val baseActiveSp = (screenHeightDp * 0.074f).coerceIn(25f, 44f)
+    val baseInactiveSp = (baseActiveSp * 0.76f).coerceIn(19f, 34f)
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black.copy(alpha = 0.42f))
-            .padding(horizontal = 22.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.Black.copy(alpha = 0.46f))
+            .padding(horizontal = 24.dp, vertical = 12.dp)
     ) {
-        if (topLine != null) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                WipingLyricText(
-                    text = topLine.text,
-                    progress = topProgress,
-                    isActive = activeIdx % 2 == 0
-                )
+        val availWidthDp = maxWidth.value
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (topLine != null) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    WipingLyricText(
+                        text = topLine.text,
+                        progress = topProgress,
+                        isActive = activeIdx % 2 == 0,
+                        baseSp = if (activeIdx % 2 == 0) baseActiveSp else baseInactiveSp,
+                        availableWidthDp = availWidthDp
+                    )
+                }
             }
-        }
-        if (bottomLine != null) {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                WipingLyricText(
-                    text = bottomLine.text,
-                    progress = bottomProgress,
-                    isActive = activeIdx % 2 == 1
-                )
+            if (bottomLine != null) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    WipingLyricText(
+                        text = bottomLine.text,
+                        progress = bottomProgress,
+                        isActive = activeIdx % 2 == 1,
+                        baseSp = if (activeIdx % 2 == 1) baseActiveSp else baseInactiveSp,
+                        availableWidthDp = availWidthDp
+                    )
+                }
             }
         }
     }
@@ -820,17 +836,28 @@ private fun KtvDualLineLyrics(
 private fun WipingLyricText(
     text: String,
     progress: Float,
-    isActive: Boolean
+    isActive: Boolean,
+    baseSp: Float,
+    availableWidthDp: Float
 ) {
-    val fontSize = if (isActive) 24.sp else 19.sp
+    // Auto-scale down only if a very long lyric line would otherwise overflow the screen width
+    val visualUnits = remember(text) {
+        text.sumOf { ch -> if (ch.code > 127) 1.02 else 0.56 }.toFloat().coerceAtLeast(1f)
+    }
+    val fitSp = (availableWidthDp * 0.94f) / visualUnits
+    val fontSize = minOf(baseSp, fitSp).coerceAtLeast(16f).sp
     val clamped = progress.coerceIn(0f, 1f)
+    val lyricShadow = remember {
+        Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(2f, 2f), blurRadius = 6f)
+    }
     Box {
-        // Base white text
+        // Base white text with KTV drop shadow
         Text(
             text = text,
-            color = if (isActive) Color.White else Color.White.copy(alpha = 0.65f),
+            color = if (isActive) Color.White else Color.White.copy(alpha = 0.72f),
             fontSize = fontSize,
             fontWeight = FontWeight.ExtraBold,
+            style = TextStyle(shadow = lyricShadow),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -841,6 +868,7 @@ private fun WipingLyricText(
                 color = KtvNeonCyan,
                 fontSize = fontSize,
                 fontWeight = FontWeight.ExtraBold,
+                style = TextStyle(shadow = lyricShadow),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.drawWithContent {
