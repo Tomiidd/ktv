@@ -1,0 +1,155 @@
+package com.wildktv.app
+
+import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.wildktv.app.ui.KtvMainScreen
+import com.wildktv.app.ui.KtvViewModel
+import com.wildktv.app.ui.theme.WildKtvTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: KtvViewModel by viewModels()
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.updateMicPermission(granted)
+        if (granted) {
+            viewModel.showToast("麦克风已授权，实时评分已启用！")
+        } else {
+            viewModel.showToast("未授予麦克风权限，实时评分将暂停")
+        }
+    }
+
+    private val localVideoPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importLocalMediaUri(uri)
+        }
+    }
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshUsbStorage(announce = true)
+    }
+
+    private val usbMediaReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_MEDIA_MOUNTED -> viewModel.refreshUsbStorage(announce = true)
+                Intent.ACTION_MEDIA_UNMOUNTED,
+                Intent.ACTION_MEDIA_EJECT,
+                Intent.ACTION_MEDIA_REMOVED,
+                Intent.ACTION_MEDIA_BAD_REMOVAL -> viewModel.refreshUsbStorage(announce = false)
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> viewModel.scheduleUsbRescanDelayed(announce = true)
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> viewModel.scheduleUsbRescanDelayed(announce = false)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Keep screen on & true full-screen immersive landscape KTV kiosk mode
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        hideSystemBars()
+
+        // Check & request mic permission for V2 real-time scoring
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        viewModel.updateMicPermission(hasMic)
+        if (!hasMic) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+
+        registerUsbReceivers()
+
+        setContent {
+            WildKtvTheme {
+                KtvMainScreen(
+                    vm = viewModel,
+                    onImportLocalClick = {
+                        localVideoPicker.launch(arrayOf("video/*", "audio/*"))
+                    },
+                    onRequestMicPermission = {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    onRequestStoragePermission = {
+                        runCatching {
+                            storagePermissionLauncher.launch(viewModel.buildStoragePermissionIntent())
+                        }.onFailure {
+                            viewModel.showToast("无法自动打开权限页，请在系统设置中授予星野KTV存储权限")
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshUsbStorage(announce = false)
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(usbMediaReceiver) }
+        super.onDestroy()
+    }
+
+    private fun registerUsbReceivers() {
+        val mediaFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_MOUNTED)
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_EJECT)
+            addAction(Intent.ACTION_MEDIA_REMOVED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addDataScheme("file")
+        }
+        val usbFilter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(usbMediaReceiver, mediaFilter, Context.RECEIVER_EXPORTED)
+            registerReceiver(usbMediaReceiver, usbFilter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(usbMediaReceiver, mediaFilter)
+            @Suppress("DEPRECATION")
+            registerReceiver(usbMediaReceiver, usbFilter)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    private fun hideSystemBars() {
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+    }
+}

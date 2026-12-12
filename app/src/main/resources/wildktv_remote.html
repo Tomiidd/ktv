@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>星野KTV · 手机扫码点歌台</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+  body{background:#0b0818;color:#fff;padding-bottom:84px}
+  header{background:linear-gradient(135deg,#25104d,#0f172a);padding:16px;border-bottom:1px solid #ffffff1a;position:sticky;top:0;z-index:10}
+  .brand{display:flex;justify-content:space-between;align-items:center}
+  .brand h1{font-size:18px;background:linear-gradient(90deg,#ff4da6,#00e5ff);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+  .now{margin-top:8px;font-size:13px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center}
+  .tabs{display:flex;background:#141029;padding:6px;gap:6px;margin:12px;border-radius:12px}
+  .tab{flex:1;text-align:center;padding:9px 4px;border-radius:9px;font-size:13px;color:#94a3b8;cursor:pointer}
+  .tab.active{background:linear-gradient(90deg,#ec4899,#8b5cf6);color:#fff;font-weight:700}
+  .panel{display:none;padding:0 12px}
+  .panel.active{display:block}
+  .search-bar{display:flex;gap:8px;margin-bottom:12px}
+  input{flex:1;background:#1a1533;border:1px solid #ffffff22;color:#fff;padding:11px 14px;border-radius:10px;font-size:15px;outline:none}
+  button{background:linear-gradient(90deg,#ec4899,#a855f7);border:none;color:#fff;padding:10px 14px;border-radius:10px;font-weight:700;font-size:13px;cursor:pointer}
+  button.sec{background:#241e42;color:#e2e8f0}
+  button.cyan{background:linear-gradient(90deg,#06b6d4,#3b82f6)}
+  .card{background:#16112b;border:1px solid #ffffff14;border-radius:12px;padding:12px;margin-bottom:9px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .meta{min-width:0;flex:1}
+  .title{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sub{font-size:12px;color:#94a3b8;margin-top:4px}
+  .actions{display:flex;gap:6px;flex-shrink:0}
+  .ctrl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+  .ctrl-btn{background:#1d1738;border:1px solid #ffffff1a;padding:14px 8px;border-radius:12px;text-align:center;font-size:13px;color:#fff}
+  .cheers{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .cheers button{background:#231b45;font-size:14px;padding:8px 12px}
+  .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#00e5ff;color:#08101c;padding:9px 18px;border-radius:20px;font-weight:700;font-size:13px;display:none;z-index:99}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>🎤 星野KTV · 手机点歌台</h1>
+    <input id="nick" style="max-width:96px;padding:5px 8px;font-size:12px" placeholder="你的昵称" value="好友">
+  </div>
+  <div class="now"><span id="nowPlaying">当前空闲，快来点歌！</span><span id="modeBadge" style="color:#00e5ff"></span></div>
+</header>
+
+<div class="tabs">
+  <div class="tab active" onclick="switchTab(0)">离线曲库</div>
+  <div class="tab" onclick="switchTab(1)">联网搜歌</div>
+  <div class="tab" onclick="switchTab(2)">已点队列</div>
+  <div class="tab" onclick="switchTab(3)">遥控/喝彩</div>
+</div>
+
+<div class="panel active" id="p0">
+  <div class="search-bar"><input id="localFilter" placeholder="搜索本地歌名/歌手/拼音首字母..." oninput="renderLocal()"></div>
+  <div id="localList"></div>
+</div>
+
+<div class="panel" id="p1">
+  <div class="search-bar">
+    <input id="onlineQuery" placeholder="搜歌名/歌手（例：晴天 周杰伦）">
+    <button onclick="doSearch()">搜索</button>
+  </div>
+  <div id="onlineList"><div class="sub" style="text-align:center;padding:24px">联网即可搜歌并直接下载到主机缓存</div></div>
+</div>
+
+<div class="panel" id="p2"><div id="queueList"></div></div>
+
+<div class="panel" id="p3">
+  <div class="ctrl-grid">
+    <div class="ctrl-btn" onclick="ctrl('toggle_pause')">⏯ 播放/暂停</div>
+    <div class="ctrl-btn" onclick="ctrl('skip')">⏭ 切歌</div>
+    <div class="ctrl-btn" onclick="ctrl('replay')">🔁 重唱</div>
+    <div class="ctrl-btn" onclick="ctrl('vocal_mode')">🎙 原唱/伴奏</div>
+    <div class="ctrl-btn" onclick="ctrl('key_down')">♭ 降调</div>
+    <div class="ctrl-btn" onclick="ctrl('key_up')">♯ 升调</div>
+  </div>
+  <div class="search-bar">
+    <input id="dmText" placeholder="发一句弹幕到大屏上...">
+    <button class="cyan" onclick="sendDm()">发送</button>
+  </div>
+  <div class="cheers">
+    <button onclick="quickDm('👏👏👏 太好听了！')">👏 鼓掌</button>
+    <button onclick="quickDm('🔥🔥🔥 歌神附体！')">🔥 燃爆</button>
+    <button onclick="quickDm('❤️❤️❤️ 安可再来一首！')">❤️ 安可</button>
+    <button onclick="quickDm('🎉🎉🎉 户外全场最佳！')">🎉 喝彩</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let localSongs = [];
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',1800);}
+function nick(){return document.getElementById('nick').value.trim()||'好友';}
+function switchTab(i){
+  document.querySelectorAll('.tab').forEach((e,idx)=>e.classList.toggle('active',idx===i));
+  document.querySelectorAll('.panel').forEach((e,idx)=>e.classList.toggle('active',idx===i));
+  if(i===0) loadLocal();
+  if(i===2) refreshState();
+}
+async function refreshState(){
+  try{
+    const r = await fetch('/api/state'); const d = await r.json();
+    document.getElementById('nowPlaying').textContent = d.title ? ('正在唱：'+d.title+' - '+d.artist) : '当前空闲，快来点歌！';
+    document.getElementById('modeBadge').textContent = (d.vocalMode||'') + (d.keyShift ? (' '+(d.keyShift>0?'+':'')+d.keyShift+'调') : '');
+    const ql = document.getElementById('queueList');
+    if(!d.queue || !d.queue.length){ql.innerHTML='<div class="sub" style="text-align:center;padding:24px">队列空空如也</div>';return;}
+    ql.innerHTML = d.queue.map((q,idx)=>`<div class="card"><div class="meta"><div class="title">${idx+1}. ${esc(q.title)}</div><div class="sub">${esc(q.artist)} · ${esc(q.orderedBy)}</div></div><div class="actions"><button class="sec" onclick="pin(${q.queueId})">顶</button><button class="sec" onclick="delQ(${q.queueId})">删</button></div></div>`).join('');
+  }catch(e){}
+}
+async function loadLocal(){
+  try{const r=await fetch('/api/local'); localSongs=await r.json(); renderLocal();}catch(e){}
+}
+function renderLocal(){
+  const f = (document.getElementById('localFilter').value||'').trim().toLowerCase();
+  const list = localSongs.filter(s=>!f || s.title.toLowerCase().includes(f) || s.artist.toLowerCase().includes(f) || (s.pinyin||'').toLowerCase().includes(f));
+  const el = document.getElementById('localList');
+  if(!list.length){el.innerHTML='<div class="sub" style="text-align:center;padding:24px">暂无匹配的离线歌曲，去“联网搜歌”点一首吧！</div>';return;}
+  el.innerHTML = list.map(s=>`<div class="card"><div class="meta"><div class="title">${esc(s.title)}</div><div class="sub">${esc(s.artist)} · 已离线缓存</div></div><button onclick="addLocal('${s.id}')">点歌</button></div>`).join('');
+}
+async function addLocal(id){
+  await fetch('/api/queue/local',{method:'POST',body:JSON.stringify({songId:id,sender:nick()})});
+  toast('已加入点歌队列！'); refreshState();
+}
+async function doSearch(){
+  const q = document.getElementById('onlineQuery').value.trim(); if(!q) return;
+  const el = document.getElementById('onlineList'); el.innerHTML='<div class="sub" style="text-align:center;padding:20px">正在全网搜索 KTV 资源...</div>';
+  try{
+    const r = await fetch('/api/search?q='+encodeURIComponent(q)); const list = await r.json();
+    if(!list.length){el.innerHTML='<div class="sub" style="text-align:center;padding:20px">没有找到结果，换个关键词试试</div>';return;}
+    window._sr = list;
+    el.innerHTML = list.map((t,i)=>`<div class="card"><div class="meta"><div class="title">${t.isKtvLikely?'[KTV] ':''}${esc(t.cleanTitle)}</div><div class="sub">${esc(t.artist)} · ${fmt(t.durationSec)}</div></div><div class="actions"><button class="cyan" onclick="addOnline(${i},true)">点歌+缓存</button></div></div>`).join('');
+  }catch(e){el.innerHTML='<div class="sub" style="text-align:center;padding:20px">搜索失败，主机可能未联网</div>';}
+}
+async function addOnline(i,dl){
+  const t = window._sr[i];
+  await fetch('/api/queue/online',{method:'POST',body:JSON.stringify({...t,sender:nick(),download:dl})});
+  toast('已点歌并开始缓存到主机！'); refreshState();
+}
+async function pin(id){await fetch('/api/queue/pin',{method:'POST',body:JSON.stringify({queueId:id})});toast('已置顶');refreshState();}
+async function delQ(id){await fetch('/api/queue/remove',{method:'POST',body:JSON.stringify({queueId:id})});toast('已移除');refreshState();}
+async function ctrl(a){await fetch('/api/control',{method:'POST',body:JSON.stringify({action:a})});toast('已发送指令');setTimeout(refreshState,300);}
+async function sendDm(){const el=document.getElementById('dmText');if(!el.value.trim())return;await quickDm(el.value.trim());el.value='';}
+async function quickDm(text){await fetch('/api/danmaku',{method:'POST',body:JSON.stringify({text,sender:nick()})});toast('弹幕已发到大屏！');}
+function fmt(s){return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+loadLocal(); refreshState(); setInterval(refreshState, 4000);
+</script>
+</body>
+</html>

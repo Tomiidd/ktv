@@ -1,0 +1,405 @@
+package com.wildktv.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.wildktv.app.data.DownloadTaskState
+import com.wildktv.app.data.OnlineTrack
+import com.wildktv.app.data.SearchCategory
+import com.wildktv.app.ui.theme.*
+
+private val HOT_KEYWORDS = listOf(
+    "周杰伦 晴天", "陈奕迅 十年", "Beyond 海阔天空", "邓紫棋 泡沫",
+    "凤凰传奇 月亮之上", "林俊杰 江南", "王菲 匆匆那年", "五月天 倔强",
+    "刀郎 2002年的第一场雪", "粤语经典老歌"
+)
+
+@Composable
+fun OnlineSearchPane(
+    query: String,
+    category: SearchCategory,
+    results: List<OnlineTrack>,
+    isSearching: Boolean,
+    errorText: String?,
+    isOnline: Boolean,
+    downloadedIds: Set<String>,
+    activeDownloads: Map<String, DownloadTaskState>,
+    onQueryChange: (String) -> Unit,
+    onCategoryChange: (SearchCategory) -> Unit,
+    onSearch: (String) -> Unit,
+    onPlayNow: (OnlineTrack) -> Unit,
+    onEnqueueAndDownload: (OnlineTrack) -> Unit,
+    onDownloadOnly: (OnlineTrack) -> Unit,
+    onCancelDownload: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        // Search bar row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text("联网搜歌下载（例：晴天 周杰伦 / 海阔天空）...", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = KtvNeonPink) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Default.Clear, contentDescription = "清除")
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = KtvNeonPink,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    focusedContainerColor = KtvSurface,
+                    unfocusedContainerColor = KtvSurface
+                )
+            )
+
+            Button(
+                onClick = { onSearch(query) },
+                enabled = !isSearching && query.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = KtvNeonPink),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
+            ) {
+                Text("搜歌", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Category filter + Quick Hot KTV Picks
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SearchCategory.entries.forEach { cat ->
+                val selected = cat == category
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (selected) KtvNeonCyan else KtvSurfaceElevated)
+                        .tvFocusable(shape = RoundedCornerShape(18.dp), onClick = { onCategoryChange(cat) })
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        cat.label,
+                        color = if (selected) Color(0xFF04121D) else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(4.dp))
+            Text("热唱：", color = KtvTextSecondary, fontSize = 12.sp)
+
+            HOT_KEYWORDS.forEach { kw ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(KtvSurface)
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .tvFocusable(shape = RoundedCornerShape(16.dp), onClick = { onSearch(kw) })
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(kw, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Active downloads strip
+        if (activeDownloads.isNotEmpty()) {
+            val first = activeDownloads.values.first()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (first.isFailed) Color(0xFF3A1628) else KtvSurfaceElevated)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    if (first.isFailed) Icons.Default.ErrorOutline else Icons.Default.Downloading,
+                    contentDescription = null,
+                    tint = if (first.isFailed) KtvGold else KtvNeonCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (first.isFailed) {
+                            "缓存失败：${first.title}（${first.statusText}）"
+                        } else {
+                            "正在缓存 ${activeDownloads.size} 首：${first.title}（${first.statusText}）"
+                        },
+                        fontSize = 12.sp,
+                        color = if (first.isFailed) KtvGold else Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!first.isFailed) {
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { first.progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = KtvNeonCyan,
+                            trackColor = Color.White.copy(alpha = 0.12f)
+                        )
+                    }
+                }
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "关闭",
+                    tint = KtvTextSecondary,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { onCancelDownload(first.songId) }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // Results / Empty / Loading state
+        when {
+            !isOnline -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(KtvSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.WifiOff, contentDescription = null, tint = KtvGold, modifier = Modifier.size(44.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("当前处于离线状态", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Spacer(Modifier.height(4.dp))
+                        Text("请切换左侧「离线曲库」直接播放本地缓存的 KTV MV", fontSize = 13.sp, color = KtvTextSecondary)
+                    }
+                }
+            }
+            isSearching -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = KtvNeonPink)
+                        Spacer(Modifier.height(10.dp))
+                        Text("正在搜索高清 KTV MV 与伴奏...", color = KtvTextSecondary, fontSize = 13.sp)
+                    }
+                }
+            }
+            errorText != null -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(errorText, color = KtvGold, fontSize = 14.sp)
+                }
+            }
+            results.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(KtvSurface.copy(alpha = 0.6f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, tint = KtvNeonCyan, modifier = Modifier.size(48.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("输入歌名或点击上方「热唱」标签立即搜歌", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Spacer(Modifier.height(4.dp))
+                        Text("支持在线直接唱，或一键下载 MV + 歌词永久离线缓存，户外断网也能唱！", fontSize = 12.sp, color = KtvTextSecondary)
+                    }
+                }
+            }
+            else -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 290.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(results, key = { it.id }) { track ->
+                        OnlineTrackCard(
+                            track = track,
+                            isDownloaded = downloadedIds.contains(track.id),
+                            downloadState = activeDownloads[track.id],
+                            onPlayNow = { onPlayNow(track) },
+                            onEnqueueAndDownload = { onEnqueueAndDownload(track) },
+                            onDownloadOnly = { onDownloadOnly(track) },
+                            onCancelDownload = { onCancelDownload(track.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineTrackCard(
+    track: OnlineTrack,
+    isDownloaded: Boolean,
+    downloadState: DownloadTaskState?,
+    onPlayNow: () -> Unit,
+    onEnqueueAndDownload: () -> Unit,
+    onDownloadOnly: () -> Unit,
+    onCancelDownload: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(KtvSurface)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 92.dp, height = 62.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF2D1657), Color(0xFF13293D))))
+        ) {
+            AsyncImage(
+                model = track.coverUrl,
+                contentDescription = track.cleanTitle,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (track.isKtvLikely) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(KtvNeonPink.copy(alpha = 0.9f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text("KTV", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(formatSec(track.durationSec), fontSize = 10.sp, color = Color.White)
+            }
+        }
+
+        Spacer(Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                track.cleanTitle,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${track.artist} ${if (track.playCountText.isNotBlank()) "· ${track.playCountText}" else ""}",
+                color = KtvTextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            if (downloadState != null && !downloadState.isFailed) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = { downloadState.progress },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = KtvNeonCyan,
+                        trackColor = Color.White.copy(alpha = 0.14f)
+                    )
+                    Text("${(downloadState.progress * 100).toInt()}%", fontSize = 10.sp, color = KtvNeonCyan)
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "取消",
+                        tint = KtvTextSecondary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { onCancelDownload() }
+                    )
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallPillButton("立即唱", KtvNeonPink, onClick = onPlayNow)
+                    SmallPillButton("+点歌", KtvViolet, onClick = onEnqueueAndDownload)
+                    if (isDownloaded) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(KtvGreen.copy(alpha = 0.2f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("已缓存", color = KtvGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        SmallPillButton("缓存离线", Color(0xFF0284C7), onClick = onDownloadOnly)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun formatSec(sec: Int): String {
+    if (sec <= 0) return "--:--"
+    return String.format("%d:%02d", sec / 60, sec % 60)
+}

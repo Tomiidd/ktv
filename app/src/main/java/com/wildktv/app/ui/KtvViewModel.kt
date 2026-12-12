@@ -1,0 +1,1193 @@
+package com.wildktv.app.ui
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.annotation.OptIn
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import com.wildktv.app.WildKtvApp
+import com.wildktv.app.audio.LiveScoringState
+import com.wildktv.app.audio.LyricLine
+import com.wildktv.app.audio.LyricsParser
+import com.wildktv.app.data.AiSeparationState
+import com.wildktv.app.data.DanmakuMessage
+import com.wildktv.app.data.DownloadTaskState
+import com.wildktv.app.data.MigrationState
+import com.wildktv.app.data.OnlineTrack
+import com.wildktv.app.data.PinyinHelper
+import com.wildktv.app.data.PortableLibraryHelper
+import com.wildktv.app.data.QueueItemEntity
+import com.wildktv.app.data.ScoreRecordEntity
+import com.wildktv.app.data.ScoreSummary
+import com.wildktv.app.data.ScoringMode
+import com.wildktv.app.data.SearchCategory
+import com.wildktv.app.data.SongEntity
+import com.wildktv.app.data.StorageTarget
+import com.wildktv.app.data.UsbVolumeInfo
+import com.wildktv.app.data.VocalMode
+import com.wildktv.app.network.BilibiliApi
+import com.wildktv.app.server.KtvHttpServer
+import com.wildktv.app.server.KtvRemoteBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.pow
+
+enum class KtvTab(val label: String) {
+    LOCAL("离线曲库"),
+    ONLINE("联网下载"),
+    QUEUE("已点/排行"),
+    HOTSPOT("扫码/设置")
+}
+
+data class NowPlayingUi(
+    val songId: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val isOfflineFile: Boolean = false,
+    val hasAiBacking: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isLoading: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val vocalMode: VocalMode = VocalMode.ORIGINAL,
+    val keyShift: Int = 0,               // -4 .. +4 semitones
+    val lyricsOffsetMs: Long = 0L,
+    val lyrics: List<LyricLine> = emptyList(),
+    val showLyricsOverlay: Boolean = false
+)
+
+@OptIn(UnstableApi::class)
+class KtvViewModel(application: Application) : AndroidViewModel(application), KtvRemoteBridge {
+
+    private val app = application as WildKtvApp
+    private val dao = app.database.ktvDao()
+    private val bilibiliApi = app.bilibiliApi
+    private val lyricsApi = app.lyricsApi
+    private val downloader = app.downloader
+    private val backingMatcher = app.backingMatcher
+    private val scoringEngine = app.scoringEngine
+    private val usbStorageManager = app.usbStorageManager
+
+    val player: ExoPlayer
+    private val mediaSourceFactory: DefaultMediaSourceFactory
+
+    private val httpServer = KtvHttpServer(this, 8899)
+
+    // --- Flows from Room, USB Expansion Library & Downloader ---
+    val downloadedSongs: StateFlow<List<SongEntity>> = dao.observeDownloadedSongs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val usbSongs: StateFlow<List<SongEntity>> = usbStorageManager.usbSongs
+
+    val offlineSongs: StateFlow<List<SongEntity>> = combine(downloadedSongs, usbSongs) { local, usb ->
+        PortableLibraryHelper.mergeWithoutDuplicates(local, usb)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val storageTarget: StateFlow<StorageTarget> = usbStorageManager.storageTarget
+    val hasStoragePermission: StateFlow<Boolean> = usbStorageManager.hasStoragePermission
+    val activeUsbVolume: StateFlow<UsbVolumeInfo?> = usbStorageManager.activeUsbVolume
+    val migrationState: StateFlow<MigrationState?> = usbStorageManager.migrationState
+
+    val queue: StateFlow<List<QueueItemEntity>> = dao.observeQueue()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val topScores: StateFlow<List<ScoreRecordEntity>> = dao.observeTopScores()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeDownloads: StateFlow<Map<String, DownloadTaskState>> = downloader.activeTasks
+
+    val aiSeparationState: StateFlow<AiSeparationState?> = backingMatcher.state
+
+    val liveScoring: StateFlow<LiveScoringState> = scoringEngine.state
+
+    // --- UI States ---
+    private val _selectedTab = MutableStateFlow(KtvTab.ONLINE)
+    val selectedTab: StateFlow<KtvTab> = _selectedTab.asStateFlow()
+
+    private val _isFullScreenPlayer = MutableStateFlow(false)
+    val isFullScreenPlayer: StateFlow<Boolean> = _isFullScreenPlayer.asStateFlow()
+
+    private val _nowPlaying = MutableStateFlow(NowPlayingUi())
+    val nowPlaying: StateFlow<NowPlayingUi> = _nowPlaying.asStateFlow()
+
+    private val _scoringMode = MutableStateFlow(ScoringMode.AMBIENT_MIC)
+    val scoringMode: StateFlow<ScoringMode> = _scoringMode.asStateFlow()
+
+    private val _hasMicPermission = MutableStateFlow(false)
+    val hasMicPermission: StateFlow<Boolean> = _hasMicPermission.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchCategory = MutableStateFlow(SearchCategory.KTV)
+    val searchCategory: StateFlow<SearchCategory> = _searchCategory.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<OnlineTrack>>(emptyList())
+    val searchResults: StateFlow<List<OnlineTrack>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _searchError = MutableStateFlow<String?>(null)
+    val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private val _localFilter = MutableStateFlow("")
+    val localFilter: StateFlow<String> = _localFilter.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _scoreSummary = MutableStateFlow<ScoreSummary?>(null)
+    val scoreSummary: StateFlow<ScoreSummary?> = _scoreSummary.asStateFlow()
+
+    private val _danmakuList = MutableStateFlow<List<DanmakuMessage>>(emptyList())
+    val danmakuList: StateFlow<List<DanmakuMessage>> = _danmakuList.asStateFlow()
+
+    private val _isServerRunning = MutableStateFlow(false)
+    val isServerRunning: StateFlow<Boolean> = _isServerRunning.asStateFlow()
+
+    private val _hostUrls = MutableStateFlow<List<String>>(emptyList())
+    val hostUrls: StateFlow<List<String>> = _hostUrls.asStateFlow()
+
+    private val _isOnline = MutableStateFlow(true)
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val _cacheSizeMb = MutableStateFlow(0f)
+    val cacheSizeMb: StateFlow<Float> = _cacheSizeMb.asStateFlow()
+
+    private var currentSongEntity: SongEntity? = null
+    private var currentQueueId: Long? = null
+
+    init {
+        val okHttpFactory = OkHttpDataSource.Factory(bilibiliApi.okHttpClient)
+            .setDefaultRequestProperties(
+                mapOf(
+                    "User-Agent" to BilibiliApi.USER_AGENT,
+                    "Referer" to BilibiliApi.REFERER
+                )
+            )
+        val dataSourceFactory = DefaultDataSource.Factory(application, okHttpFactory)
+        mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+
+        val renderersFactory = object : DefaultRenderersFactory(application) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(app.audioProcessor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+
+        player = ExoPlayer.Builder(application, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+
+        player.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                applyVocalTrackSelection(_nowPlaying.value.vocalMode)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                _nowPlaying.update { it.copy(isPlaying = isPlaying) }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> _nowPlaying.update { it.copy(isLoading = true) }
+                    Player.STATE_READY -> {
+                        _nowPlaying.update {
+                            it.copy(
+                                isLoading = false,
+                                durationMs = player.duration.coerceAtLeast(0L)
+                            )
+                        }
+                    }
+                    Player.STATE_ENDED -> {
+                        onSongFinishedNaturally()
+                    }
+                    else -> Unit
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                _nowPlaying.update { it.copy(isLoading = false, isPlaying = false) }
+                showToast("播放出错：${error.errorCodeName}，请检查网络或尝试缓存到本地")
+            }
+        })
+
+        // Start hotspot HTTP server automatically so QR code is ready anytime
+        startHttpServer()
+        refreshCacheSize()
+        refreshNetworkStatus()
+        refreshUsbStorage(announce = false)
+
+        // High-frequency playback + lyrics + scoring heartbeat (100ms)
+        viewModelScope.launch {
+            while (isActive) {
+                if (player.isPlaying) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration.coerceAtLeast(0L)
+                    _nowPlaying.update { it.copy(positionMs = pos, durationMs = dur) }
+
+                    // Feed lyric context to scoring engine
+                    val np = _nowPlaying.value
+                    val adjPos = pos + np.lyricsOffsetMs
+                    if (np.lyrics.isNotEmpty()) {
+                        val activeIdx = np.lyrics.indexOfLast { adjPos >= it.startMs }
+                        val activeLine = np.lyrics.getOrNull(activeIdx)
+                        val inPhrase = activeLine != null && adjPos in activeLine.startMs..activeLine.endMs
+                        scoringEngine.updateLyricContext(inPhrase, activeIdx)
+                    } else {
+                        // Even for baked-in KTV videos without separate LRC, assume active singing after 10s intro
+                        val inSong = pos > 10_000L && (dur == 0L || pos < dur - 8_000L)
+                        scoringEngine.updateLyricContext(inSong, (pos / 6000L).toInt())
+                    }
+                }
+                // Prune old danmaku (> 9s)
+                val now = System.currentTimeMillis()
+                if (_danmakuList.value.any { now - it.createdAt > 9000L }) {
+                    _danmakuList.update { list -> list.filter { now - it.createdAt <= 9000L } }
+                }
+                delay(100)
+            }
+        }
+
+        // Periodic network & cache check (every 5s)
+        viewModelScope.launch {
+            while (isActive) {
+                refreshNetworkStatus()
+                refreshCacheSize()
+                delay(5000)
+            }
+        }
+    }
+
+    fun selectTab(tab: KtvTab) {
+        _selectedTab.value = tab
+        if (tab == KtvTab.HOTSPOT) refreshHostIps()
+    }
+
+    fun setFullScreenPlayer(full: Boolean) {
+        _isFullScreenPlayer.value = full
+    }
+
+    fun updateMicPermission(granted: Boolean) {
+        _hasMicPermission.value = granted
+    }
+
+    // --- External USB Expansion Library & Storage Target ---
+    fun buildStoragePermissionIntent() = usbStorageManager.buildPermissionSettingsIntent()
+
+    fun setStorageTarget(target: StorageTarget) {
+        usbStorageManager.setStorageTarget(target)
+        if (target == StorageTarget.USB) {
+            when {
+                !usbStorageManager.checkStoragePermission() ->
+                    showToast("已切到「存 U 盘」，请先点击上方授予 U 盘读写权限")
+                activeUsbVolume.value == null ->
+                    showToast("已切到「存 U 盘」，下载前请插上 U 盘")
+                else ->
+                    showToast("已切换：后续新下载将直接保存到 U 盘 WildKTV/")
+            }
+        } else {
+            showToast("已切换：后续新下载将保存到本机存储")
+        }
+    }
+
+    fun refreshUsbStorage(announce: Boolean = false) {
+        viewModelScope.launch {
+            val (prevId, currentVol) = usbStorageManager.refreshAndScan()
+            val usbCount = usbStorageManager.usbSongs.value.size
+            val permOk = usbStorageManager.hasStoragePermission.value
+
+            when {
+                currentVol != null && (prevId == null || announce) -> {
+                    if (permOk) {
+                        showToast("已加载 U 盘曲库（${currentVol.label}）：发现 $usbCount 首歌曲")
+                    } else {
+                        showToast("检测到外接 U 盘，请前往「扫码/设置」授予存储访问权限")
+                    }
+                }
+                prevId != null && currentVol == null -> {
+                    showToast("外接 U 盘已拔出，已切换回本机曲库")
+                    if (currentSongEntity?.isUsbStorage == true) {
+                        player.stop()
+                        scoringEngine.stopSession()
+                        currentSongEntity = null
+                        _isFullScreenPlayer.value = false
+                        _nowPlaying.update {
+                            it.copy(
+                                songId = "",
+                                title = "",
+                                artist = "",
+                                isPlaying = false,
+                                isLoading = false,
+                                positionMs = 0L,
+                                durationMs = 0L,
+                                lyrics = emptyList()
+                            )
+                        }
+                    }
+                }
+                announce && currentVol == null -> {
+                    showToast("未检测到外接 U 盘，请确认 U 盘已插稳（推荐 exFAT/FAT32 格式）")
+                }
+            }
+        }
+    }
+
+    fun scheduleUsbRescanDelayed(announce: Boolean = true) {
+        viewModelScope.launch {
+            delay(1500)
+            refreshUsbStorage(announce = announce)
+            if (activeUsbVolume.value == null) {
+                delay(2500)
+                refreshUsbStorage(announce = announce)
+            }
+        }
+    }
+
+    fun migrateLocalSongsToUsb() {
+        if (migrationState.value != null) {
+            showToast("正在迁移中，请稍候...")
+            return
+        }
+        viewModelScope.launch {
+            val localList = dao.getDownloadedSongsSync()
+            if (localList.isEmpty()) {
+                showToast("本机目前没有需要迁移的离线歌曲")
+                return@launch
+            }
+            val result = usbStorageManager.migrateLocalToUsb(localList) { deletedSong ->
+                dao.deleteSongById(deletedSong.id)
+            }
+            refreshCacheSize()
+            val freedMb = result.freedBytes / (1024f * 1024f)
+            if (result.errorMessage != null) {
+                showToast(result.errorMessage)
+            } else {
+                val msg = buildString {
+                    append("迁移完成：新增 ${result.migratedCount} 首")
+                    if (result.skippedDuplicateCount > 0) {
+                        append("，去重跳过 ${result.skippedDuplicateCount} 首")
+                    }
+                    if (result.failedCount > 0) {
+                        append("，失败 ${result.failedCount} 首")
+                    }
+                    append(String.format("，已释放本机 %.1f MB", freedMb))
+                }
+                showToast(msg)
+            }
+        }
+    }
+
+    fun setScoringMode(mode: ScoringMode) {
+        _scoringMode.value = mode
+        if (_nowPlaying.value.songId.isNotBlank() && _nowPlaying.value.isPlaying) {
+            scoringEngine.startSession(mode, _hasMicPermission.value)
+        } else if (mode == ScoringMode.OFF) {
+            scoringEngine.stopSession()
+        }
+        showToast("已切换：${mode.label}")
+    }
+
+    fun setSearchQuery(q: String) {
+        _searchQuery.value = q
+    }
+
+    fun setSearchCategory(cat: SearchCategory) {
+        _searchCategory.value = cat
+        if (_searchQuery.value.isNotBlank()) {
+            performOnlineSearch(_searchQuery.value)
+        }
+    }
+
+    fun setLocalFilter(filter: String) {
+        _localFilter.value = filter
+    }
+
+    fun performOnlineSearch(query: String = _searchQuery.value) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        _searchQuery.value = trimmed
+        viewModelScope.launch {
+            _isSearching.value = true
+            _searchError.value = null
+            try {
+                val results = bilibiliApi.searchTracks(trimmed, _searchCategory.value)
+                _searchResults.value = results
+                if (results.isEmpty()) {
+                    _searchError.value = "未搜到相关 KTV 视频，换个歌名试试"
+                }
+            } catch (e: Exception) {
+                _searchError.value = "网络搜索失败（离线时请切到「离线曲库」畅唱）"
+            } finally {
+                _isSearching.value = false
+            }
+        }
+    }
+
+    fun downloadTrack(track: OnlineTrack, autoEnqueue: Boolean = false) {
+        if (!_isOnline.value) {
+            showToast("当前未联网，无法下载新歌")
+            return
+        }
+        val useUsb = storageTarget.value == StorageTarget.USB
+        var usbTargetDir: File? = null
+        if (useUsb) {
+            if (!usbStorageManager.checkStoragePermission()) {
+                showToast("当前设为存到 U 盘，请先在「扫码/设置」授予 U 盘读写权限")
+                return
+            }
+            usbTargetDir = usbStorageManager.getWritableUsbLibraryDir()
+            if (usbTargetDir == null) {
+                showToast("当前设为存到 U 盘，但未检测到可写 U 盘（请插上 U 盘或在设置切回本机）")
+                return
+            }
+        }
+        val destLabel = if (useUsb) "U 盘 WildKTV/" else "本机"
+        showToast("开始缓存《${track.cleanTitle}》到 $destLabel...")
+        downloader.startDownload(
+            track = track,
+            targetDirOverride = usbTargetDir,
+            isUsbTarget = useUsb
+        ) { saved ->
+            viewModelScope.launch {
+                if (useUsb) {
+                    usbStorageManager.refreshAndScan()
+                } else {
+                    refreshCacheSize()
+                }
+                showToast("《${saved.title}》缓存完成，正在极速匹配对齐纯伴奏...")
+                triggerAiSeparation(saved)
+                if (autoEnqueue) {
+                    enqueueSong(saved, "自动入队")
+                }
+            }
+        }
+    }
+
+    fun triggerAiSeparation(song: SongEntity) {
+        if (song.localVideoPath.isNullOrBlank()) {
+            showToast("请先缓存歌曲到本地或 U 盘，再匹配双轨纯伴奏")
+            return
+        }
+        if (!song.localBackingPath.isNullOrBlank() && File(song.localBackingPath).exists()) {
+            showToast("《${song.title}》已有双轨纯伴奏")
+            return
+        }
+        backingMatcher.enqueueMatch(song) { doneSongId, backingPath ->
+            viewModelScope.launch(Dispatchers.Main) {
+                if (song.isUsbStorage) {
+                    usbStorageManager.refreshAndScan()
+                } else {
+                    refreshCacheSize()
+                }
+                showToast("《${song.title}》双轨纯伴奏已对齐！点击「纯伴奏」无缝切换")
+                if (currentSongEntity?.id == doneSongId) {
+                    val updated = resolveLatestSong(doneSongId, currentSongEntity)
+                        ?.let { if (it.localBackingPath.isNullOrBlank()) it.copy(localBackingPath = backingPath) else it }
+                    if (updated != null) {
+                        hotUpgradeCurrentToDualTrack(updated)
+                    }
+                }
+            }
+        }
+    }
+
+    fun triggerAiSeparationForCurrent() {
+        val cur = currentSongEntity
+        if (cur == null) {
+            showToast("当前未播放歌曲")
+            return
+        }
+        if (!cur.isDownloaded || cur.localVideoPath.isNullOrBlank()) {
+            showToast("在线流无法直接配伴奏，请先在「联网下载」点「缓存离线」")
+            return
+        }
+        showToast("正在极速匹配纯伴奏：《${cur.title}》")
+        triggerAiSeparation(cur)
+    }
+
+    fun cancelDownload(songId: String) {
+        downloader.cancelDownload(songId)
+        showToast("已取消下载")
+    }
+
+    private suspend fun resolveLatestSong(songId: String, fallback: SongEntity?): SongEntity? {
+        val fromUsb = usbSongs.value.firstOrNull {
+            it.id == songId || (!fallback?.sourceBvid.isNullOrBlank() && it.sourceBvid == fallback?.sourceBvid)
+        }
+        if (fromUsb != null && fromUsb.localVideoPath?.let { File(it).exists() } == true) {
+            return fromUsb
+        }
+        val fromDb = dao.getSongById(songId)
+        if (fromDb != null && (!fromDb.isDownloaded || fromDb.localVideoPath?.let { File(it).exists() } == true)) {
+            return fromDb
+        }
+        return fallback
+    }
+
+    fun playOrEnqueueOnline(track: OnlineTrack, playImmediately: Boolean, alsoDownload: Boolean) {
+        viewModelScope.launch {
+            // Check if already downloaded on USB or local storage first!
+            val existingUsb = usbSongs.value.firstOrNull {
+                it.id == track.id || (!track.bvid.isBlank() && it.sourceBvid == track.bvid)
+            }?.takeIf { it.localVideoPath != null && File(it.localVideoPath).exists() }
+            val existingLocal = dao.getSongById(track.id)
+                ?.takeIf { it.isDownloaded && it.localVideoPath != null && File(it.localVideoPath).exists() }
+            val existing = existingUsb ?: existingLocal
+
+            if (existing != null) {
+                if (playImmediately) {
+                    playSongEntity(existing)
+                } else {
+                    enqueueSong(existing, "主机点歌")
+                }
+                return@launch
+            }
+
+            // Upsert metadata record so queue & player can reference it
+            val entity = SongEntity(
+                id = track.id,
+                title = track.cleanTitle,
+                artist = track.artist,
+                pinyinInitials = PinyinHelper.toInitials("${track.cleanTitle} ${track.artist}"),
+                durationSec = track.durationSec,
+                coverUrl = track.coverUrl,
+                sourceType = "bilibili",
+                sourceBvid = track.bvid,
+                isDownloaded = false,
+                isKtvTrack = track.isKtvLikely
+            )
+            dao.upsertSong(entity)
+
+            if (alsoDownload) {
+                downloadTrack(track, autoEnqueue = false)
+            }
+
+            if (playImmediately || _nowPlaying.value.songId.isBlank()) {
+                playSongEntity(entity)
+            } else {
+                enqueueSong(entity, "主机点歌")
+            }
+        }
+    }
+
+    fun enqueueSong(song: SongEntity, orderedBy: String = "主机点歌") {
+        viewModelScope.launch {
+            if (_nowPlaying.value.songId.isBlank()) {
+                playSongEntity(song)
+            } else {
+                dao.insertQueueItem(
+                    QueueItemEntity(
+                        songId = song.id,
+                        title = song.title,
+                        artist = song.artist,
+                        coverUrl = song.localCoverPath ?: song.coverUrl,
+                        durationSec = song.durationSec,
+                        sourceBvid = song.sourceBvid,
+                        orderedBy = orderedBy,
+                        position = System.currentTimeMillis()
+                    )
+                )
+                showToast("已点歌：《${song.title}》")
+            }
+        }
+    }
+
+    fun playLocalSongNow(song: SongEntity) {
+        viewModelScope.launch {
+            playSongEntity(song)
+        }
+    }
+
+    fun deleteLocalSong(song: SongEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloader.deleteLocalFiles(song)
+            if (song.isUsbStorage) {
+                usbStorageManager.refreshAndScan()
+                showToast("已从 U 盘删除：《${song.title}》")
+            } else {
+                dao.deleteSongById(song.id)
+                refreshCacheSize()
+                showToast("已删除本地缓存：《${song.title}》")
+            }
+        }
+    }
+
+    fun pinQueueItem(queueId: Long) {
+        viewModelScope.launch {
+            val currentList = dao.getQueueSync()
+            val minPos = currentList.minOfOrNull { it.position } ?: System.currentTimeMillis()
+            dao.updateQueuePosition(queueId, minPos - 1000L)
+            showToast("已置顶，下一首播放")
+        }
+    }
+
+    fun removeQueueItem(queueId: Long) {
+        viewModelScope.launch {
+            dao.deleteQueueItem(queueId)
+        }
+    }
+
+    fun clearQueue() {
+        viewModelScope.launch {
+            dao.clearQueue()
+            showToast("已清空点歌队列")
+        }
+    }
+
+    fun playNextFromQueue(showScoreModalIfEligible: Boolean = false) {
+        viewModelScope.launch {
+            val cur = currentSongEntity
+            if (showScoreModalIfEligible && cur != null) {
+                finalizeCurrentScore(cur)
+            } else {
+                scoringEngine.stopSession()
+            }
+
+            val items = dao.getQueueSync()
+            if (items.isEmpty()) {
+                player.stop()
+                currentSongEntity = null
+                currentQueueId = null
+                _nowPlaying.update {
+                    it.copy(
+                        songId = "",
+                        title = "",
+                        artist = "",
+                        isPlaying = false,
+                        isLoading = false,
+                        positionMs = 0L,
+                        durationMs = 0L,
+                        lyrics = emptyList()
+                    )
+                }
+                showToast("已点队列全部唱完啦，快来点新歌！")
+                return@launch
+            }
+
+            val nextItem = items.first()
+            dao.deleteQueueItem(nextItem.queueId)
+            currentQueueId = nextItem.queueId
+
+            val song = resolveLatestSong(nextItem.songId, null) ?: SongEntity(
+                id = nextItem.songId,
+                title = nextItem.title,
+                artist = nextItem.artist,
+                pinyinInitials = PinyinHelper.toInitials("${nextItem.title} ${nextItem.artist}"),
+                durationSec = nextItem.durationSec,
+                coverUrl = nextItem.coverUrl,
+                sourceBvid = nextItem.sourceBvid
+            )
+            playSongEntity(song)
+        }
+    }
+
+    private suspend fun playSongEntity(song: SongEntity) {
+        // Always refresh from USB scan or DB so we pick up newly matched backing / lyrics
+        val latestSong = resolveLatestSong(song.id, song) ?: song
+        currentSongEntity = latestSong
+        _scoreSummary.value = null
+
+        val localFile = latestSong.localVideoPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0 }
+        val backingFile = latestSong.localBackingPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 44 }
+        val isOffline = localFile != null
+        val hasAiBacking = isOffline && backingFile != null
+
+        // Default to ORIGINAL vocal and lyrics overlay OFF when entering playback
+        val defaultVocal = VocalMode.ORIGINAL
+        app.audioProcessor.vocalMode = VocalMode.ORIGINAL
+
+        _nowPlaying.value = NowPlayingUi(
+            songId = latestSong.id,
+            title = latestSong.title,
+            artist = latestSong.artist,
+            isOfflineFile = isOffline,
+            hasAiBacking = hasAiBacking,
+            isPlaying = false,
+            isLoading = true,
+            vocalMode = defaultVocal,
+            keyShift = 0,
+            lyricsOffsetMs = latestSong.lyricsOffsetMs,
+            lyrics = emptyList(),
+            showLyricsOverlay = false
+        )
+        _isFullScreenPlayer.value = true
+
+        // Load lyrics asynchronously (from local .lrc first; if missing & online, auto-fetch & save permanently!)
+        viewModelScope.launch(Dispatchers.IO) {
+            val existingLocal = latestSong.localLyricsPath?.let { p ->
+                File(p).takeIf { it.exists() && it.length() > 20 }?.readText()
+            }
+            val rawLyrics = existingLocal ?: if (_isOnline.value) {
+                val fetched = lyricsApi.fetchLyrics(latestSong.title, latestSong.artist)
+                if (!fetched.isNullOrBlank() && latestSong.isDownloaded) {
+                    runCatching {
+                        val videoFile = latestSong.localVideoPath?.let { File(it) }
+                        val targetDir = videoFile?.parentFile?.takeIf { it.exists() && it.canWrite() }
+                            ?: downloader.songsDir
+                        val stem = videoFile?.nameWithoutExtension?.ifBlank { null }
+                            ?: PortableLibraryHelper.safeKeyForId(latestSong.id)
+                        val lrcFile = File(targetDir, "$stem.lrc")
+                        lrcFile.writeText(fetched)
+                        if (latestSong.isUsbStorage) {
+                            usbStorageManager.refreshAndScan()
+                        } else {
+                            dao.updateLocalLyricsPath(latestSong.id, lrcFile.absolutePath)
+                        }
+                    }
+                }
+                fetched
+            } else null
+            val parsed = LyricsParser.parse(rawLyrics)
+            if (currentSongEntity?.id == latestSong.id) {
+                _nowPlaying.update { it.copy(lyrics = parsed) }
+            }
+        }
+
+        // Resolve MediaItem (offline local file OR online Bilibili MP4 stream)
+        val mediaUri: Uri? = if (localFile != null) {
+            Uri.fromFile(localFile)
+        } else {
+            val bvid = latestSong.sourceBvid
+            if (bvid.isNullOrBlank()) {
+                showToast("本地文件不存在")
+                null
+            } else if (!_isOnline.value) {
+                showToast("当前离线且该歌曲未缓存，请播放「离线曲库」里的歌曲")
+                null
+            } else {
+                val stream = withContext(Dispatchers.IO) {
+                    runCatching { bilibiliApi.resolveMp4Stream(bvid) }.getOrNull()
+                }
+                stream?.mp4Url?.let { Uri.parse(it) }
+            }
+        }
+
+        if (mediaUri == null) {
+            _nowPlaying.update { it.copy(isLoading = false) }
+            return
+        }
+
+        if (!latestSong.isUsbStorage) {
+            dao.incrementPlayCount(latestSong.id)
+        }
+
+        player.stop()
+        player.clearMediaItems()
+        player.playbackParameters = PlaybackParameters(1.0f, 1.0f)
+
+        if (hasAiBacking && backingFile != null) {
+            val videoSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(mediaUri))
+            val backingSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(backingFile)))
+            val merged = MergingMediaSource(true, true, videoSource, backingSource)
+            player.setMediaSource(merged)
+        } else {
+            player.setMediaItem(MediaItem.fromUri(mediaUri))
+        }
+        player.prepare()
+        player.playWhenReady = true
+
+        // Start real-time scoring engine
+        scoringEngine.startSession(_scoringMode.value, _hasMicPermission.value)
+    }
+
+    private fun hotUpgradeCurrentToDualTrack(updatedSong: SongEntity) {
+        val localFile = updatedSong.localVideoPath?.let { File(it) }?.takeIf { it.exists() } ?: return
+        val backingFile = updatedSong.localBackingPath?.let { File(it) }?.takeIf { it.exists() } ?: return
+        val savedPos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.isPlaying
+        val currentKey = _nowPlaying.value.keyShift
+        val currentVocal = _nowPlaying.value.vocalMode
+
+        currentSongEntity = updatedSong
+        _nowPlaying.update { it.copy(hasAiBacking = true) }
+
+        val videoSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(localFile)))
+        val backingSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(backingFile)))
+        val merged = MergingMediaSource(true, true, videoSource, backingSource)
+        player.setMediaSource(merged, savedPos)
+        player.playbackParameters = PlaybackParameters(1.0f, 2.0.pow(currentKey / 12.0).toFloat())
+        player.prepare()
+        player.playWhenReady = wasPlaying
+        applyVocalTrackSelection(currentVocal)
+    }
+
+    private fun onSongFinishedNaturally() {
+        viewModelScope.launch {
+            val cur = currentSongEntity
+            if (cur != null) {
+                val summary = finalizeCurrentScore(cur)
+                if (summary != null) {
+                    // Pause 6 seconds on celebration modal, or let user tap "下一首"
+                    return@launch
+                }
+            }
+            playNextFromQueue(showScoreModalIfEligible = false)
+        }
+    }
+
+    private suspend fun finalizeCurrentScore(song: SongEntity): ScoreSummary? {
+        val summary = scoringEngine.finishAndSummarize(song.id, song.title, song.artist)
+        if (summary != null) {
+            _scoreSummary.value = summary
+            dao.insertScoreRecord(
+                ScoreRecordEntity(
+                    songId = summary.songId,
+                    songTitle = summary.songTitle,
+                    artist = summary.artist,
+                    score = summary.totalScore,
+                    rank = summary.rank,
+                    pitchScore = summary.pitchScore,
+                    rhythmScore = summary.rhythmScore,
+                    stabilityScore = summary.stabilityScore,
+                    scoringMode = _scoringMode.value.label
+                )
+            )
+        }
+        return summary
+    }
+
+    fun dismissScoreAndNext() {
+        _scoreSummary.value = null
+        playNextFromQueue(showScoreModalIfEligible = false)
+    }
+
+    fun dismissScoreAndReplay() {
+        _scoreSummary.value = null
+        replayCurrent()
+    }
+
+    // --- Player Controls ---
+    fun togglePlayPause() {
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            player.play()
+        }
+    }
+
+    fun replayCurrent() {
+        val cur = currentSongEntity ?: return
+        player.seekTo(0L)
+        player.play()
+        scoringEngine.startSession(_scoringMode.value, _hasMicPermission.value)
+        showToast("重新演唱：《${cur.title}》")
+    }
+
+    fun seekTo(ms: Long) {
+        player.seekTo(ms.coerceAtLeast(0L))
+    }
+
+    fun cycleVocalMode() {
+        val next = _nowPlaying.value.vocalMode.next()
+        setVocalMode(next)
+    }
+
+    fun setVocalMode(mode: VocalMode) {
+        _nowPlaying.update { it.copy(vocalMode = mode) }
+        applyVocalTrackSelection(mode)
+        val hasAi = _nowPlaying.value.hasAiBacking
+        val msg = when {
+            mode == VocalMode.ORIGINAL -> "已切回：原唱领唱"
+            hasAi -> "已切换：双轨 100% 纯伴奏"
+            else -> "已切换：实时消原音（点「3秒配纯伴奏」可对齐无损纯伴奏）"
+        }
+        showToast(msg)
+    }
+
+    private fun applyVocalTrackSelection(mode: VocalMode) {
+        val hasAi = _nowPlaying.value.hasAiBacking
+        val audioGroups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (hasAi && audioGroups.size >= 2) {
+            // True Dual-Track Switching (0ms sync, zero artificial DSP distortion)
+            app.audioProcessor.vocalMode = VocalMode.ORIGINAL
+            val targetIdx = if (mode == VocalMode.ORIGINAL) 0 else 1
+            val targetGroup = audioGroups[targetIdx].mediaTrackGroup
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .setOverrideForType(TrackSelectionOverride(targetGroup, 0))
+                .build()
+        } else {
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .build()
+            app.audioProcessor.vocalMode = mode
+        }
+    }
+
+    fun adjustKeyShift(delta: Int) {
+        val newKey = (_nowPlaying.value.keyShift + delta).coerceIn(-4, 4)
+        val pitchFactor = 2.0.pow(newKey / 12.0).toFloat()
+        player.playbackParameters = PlaybackParameters(1.0f, pitchFactor)
+        _nowPlaying.update { it.copy(keyShift = newKey) }
+        val sign = if (newKey > 0) "+$newKey" else "$newKey"
+        showToast("升降调：$sign 半音")
+    }
+
+    fun toggleLyricsOverlay() {
+        _nowPlaying.update { it.copy(showLyricsOverlay = !it.showLyricsOverlay) }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) {
+        val newOffset = (_nowPlaying.value.lyricsOffsetMs + deltaMs).coerceIn(-15000L, 15000L)
+        _nowPlaying.update { it.copy(lyricsOffsetMs = newOffset) }
+        currentSongEntity?.let { cur ->
+            viewModelScope.launch(Dispatchers.IO) {
+                if (cur.isUsbStorage) {
+                    cur.localVideoPath?.let { PortableLibraryHelper.updateMetaOffset(it, cur, newOffset) }
+                    usbStorageManager.refreshAndScan()
+                } else {
+                    dao.updateLyricsOffset(cur.id, newOffset)
+                    cur.localVideoPath?.let { PortableLibraryHelper.updateMetaOffset(it, cur, newOffset) }
+                }
+            }
+        }
+        showToast(String.format("歌词同步偏移：%.1f 秒", newOffset / 1000f))
+    }
+
+    fun manualFetchLyrics(customQuery: String) {
+        val song = currentSongEntity ?: return
+        val q = customQuery.trim()
+        if (q.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            showToast("正在搜索歌词：$q ...")
+            val fetched = lyricsApi.fetchLyrics(q, "")
+            val parsed = LyricsParser.parse(fetched)
+            if (parsed.isNotEmpty() && !fetched.isNullOrBlank()) {
+                val videoFile = song.localVideoPath?.let { File(it) }
+                val targetDir = videoFile?.parentFile?.takeIf { it.exists() && it.canWrite() }
+                    ?: downloader.songsDir
+                val stem = videoFile?.nameWithoutExtension?.ifBlank { null }
+                    ?: PortableLibraryHelper.safeKeyForId(song.id)
+                val lrcFile = File(targetDir, "$stem.lrc")
+                runCatching {
+                    lrcFile.writeText(fetched)
+                    if (song.isUsbStorage) {
+                        usbStorageManager.refreshAndScan()
+                    } else {
+                        dao.updateLocalLyricsPath(song.id, lrcFile.absolutePath)
+                    }
+                }
+                _nowPlaying.update { it.copy(lyrics = parsed, showLyricsOverlay = true) }
+                showToast("歌词已绑定并缓存到${if (song.isUsbStorage) " U 盘" else "本地"}！")
+            } else {
+                showToast("未找到「$q」的同步歌词，换个纯歌名试试")
+            }
+        }
+    }
+
+    // --- Import Local Video/Audio File (from phone storage / USB OTG) ---
+    fun importLocalMediaUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val cr = getApplication<Application>().contentResolver
+                var displayName = "本地歌曲_${System.currentTimeMillis() % 10000}.mp4"
+                cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        c.getString(0)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                }
+                val baseName = displayName.substringBeforeLast(".")
+                val ext = displayName.substringAfterLast(".", "mp4")
+                val id = "local_${System.currentTimeMillis()}"
+                val useUsb = storageTarget.value == StorageTarget.USB && usbStorageManager.getWritableUsbLibraryDir() != null
+                val destDir = if (useUsb) usbStorageManager.getWritableUsbLibraryDir()!! else downloader.songsDir
+                val dest = File(destDir, "$id.$ext")
+                cr.openInputStream(uri)?.use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("无法读取文件")
+
+                val parts = baseName.split("-", "—", "_").map { it.trim() }.filter { it.isNotEmpty() }
+                val (artist, title) = if (parts.size >= 2) parts[0] to parts[1] else "本地曲库" to baseName
+
+                val entity = SongEntity(
+                    id = id,
+                    title = title,
+                    artist = artist,
+                    pinyinInitials = PinyinHelper.toInitials("$title $artist"),
+                    durationSec = 0,
+                    localVideoPath = dest.absolutePath,
+                    sourceType = if (useUsb) "usb" else "local",
+                    fileSizeBytes = dest.length(),
+                    isDownloaded = true,
+                    isKtvTrack = false
+                )
+                runCatching { PortableLibraryHelper.writeMetaJson(destDir, id, entity) }
+                if (useUsb) {
+                    usbStorageManager.refreshAndScan()
+                    showToast("导入成功：《$title》已保存到 U 盘 WildKTV/，正在后台匹配纯伴奏")
+                } else {
+                    dao.upsertSong(entity)
+                    refreshCacheSize()
+                    showToast("导入成功：《$title》已加入离线曲库，正在后台匹配纯伴奏")
+                }
+                triggerAiSeparation(entity)
+            }.onFailure {
+                showToast("导入失败：${it.message}")
+            }
+        }
+    }
+
+    // --- Hotspot HTTP Server ---
+    fun startHttpServer() {
+        val ok = httpServer.start()
+        _isServerRunning.value = ok
+        refreshHostIps()
+    }
+
+    fun toggleHttpServer() {
+        if (httpServer.isRunning) {
+            httpServer.stop()
+            _isServerRunning.value = false
+            showToast("已关闭手机扫码点歌服务")
+        } else {
+            startHttpServer()
+            showToast("已开启扫码点歌服务")
+        }
+    }
+
+    fun refreshHostIps() {
+        val ips = httpServer.detectHostIps()
+        _hostUrls.value = ips.map { "http://$it:${httpServer.port}" }
+    }
+
+    fun generateQr(url: String) = httpServer.generateQrBitmap(url)
+
+    // --- KtvRemoteBridge implementation (called from KtvHttpServer on IO threads) ---
+    override fun getNowPlayingJson(): JSONObject {
+        val np = _nowPlaying.value
+        return JSONObject()
+            .put("songId", np.songId)
+            .put("title", np.title)
+            .put("artist", np.artist)
+            .put("isPlaying", np.isPlaying)
+            .put("vocalMode", np.vocalMode.shortLabel)
+            .put("keyShift", np.keyShift)
+            .put("score", liveScoring.value.currentScore)
+    }
+
+    override suspend fun getQueueList(): List<QueueItemEntity> = dao.getQueueSync()
+
+    override suspend fun getLocalSongs(): List<SongEntity> {
+        return PortableLibraryHelper.mergeWithoutDuplicates(dao.getDownloadedSongsSync(), usbSongs.value)
+    }
+
+    override suspend fun searchOnline(keyword: String): List<OnlineTrack> {
+        return bilibiliApi.searchTracks(keyword, SearchCategory.KTV)
+    }
+
+    override suspend fun enqueueLocal(songId: String, orderedBy: String) {
+        val song = resolveLatestSong(songId, null) ?: return
+        withContext(Dispatchers.Main) {
+            enqueueSong(song, orderedBy)
+        }
+    }
+
+    override suspend fun enqueueOnline(track: OnlineTrack, orderedBy: String, autoDownload: Boolean) {
+        withContext(Dispatchers.Main) {
+            playOrEnqueueOnline(track, playImmediately = false, alsoDownload = autoDownload)
+            postDanmaku("点了一首《${track.cleanTitle}》", orderedBy)
+        }
+    }
+
+    override suspend fun onRemotePinQueueItem(queueId: Long) {
+        withContext(Dispatchers.Main) { pinQueueItem(queueId) }
+    }
+
+    override suspend fun onRemoteRemoveQueueItem(queueId: Long) {
+        withContext(Dispatchers.Main) { removeQueueItem(queueId) }
+    }
+
+    override fun remoteControl(action: String) {
+        viewModelScope.launch(Dispatchers.Main) {
+            when (action) {
+                "toggle_pause" -> togglePlayPause()
+                "skip" -> playNextFromQueue(showScoreModalIfEligible = false)
+                "replay" -> replayCurrent()
+                "vocal_mode" -> cycleVocalMode()
+                "key_up" -> adjustKeyShift(1)
+                "key_down" -> adjustKeyShift(-1)
+            }
+        }
+    }
+
+    override fun postDanmaku(text: String, sender: String) {
+        val colors = longArrayOf(0xFF00E5FF, 0xFFFF2E93, 0xFFFFC93C, 0xFF4ADE80, 0xFFC084FC)
+        val color = colors[(System.nanoTime().toInt() and 0x7FFFFFFF) % colors.size]
+        _danmakuList.update { list ->
+            (list + DanmakuMessage(text = text, sender = sender, colorHex = color)).takeLast(12)
+        }
+    }
+
+    fun showToast(msg: String) {
+        _toastMessage.value = msg
+        viewModelScope.launch {
+            delay(2400)
+            if (_toastMessage.value == msg) _toastMessage.value = null
+        }
+    }
+
+    private fun refreshCacheSize() {
+        _cacheSizeMb.value = downloader.totalCacheSizeBytes() / (1024f * 1024f)
+    }
+
+    private fun refreshNetworkStatus() {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        _isOnline.value = caps != null && (
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            )
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        scoringEngine.stopSession()
+        httpServer.stop()
+        player.release()
+    }
+}

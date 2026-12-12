@@ -1,0 +1,876 @@
+package com.wildktv.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import com.wildktv.app.audio.LiveScoringState
+import com.wildktv.app.audio.LyricLine
+import com.wildktv.app.audio.LyricsParser
+import com.wildktv.app.data.AiSeparationState
+import com.wildktv.app.data.DanmakuMessage
+import com.wildktv.app.data.QueueItemEntity
+import com.wildktv.app.data.ScoreSummary
+import com.wildktv.app.data.ScoringMode
+import com.wildktv.app.data.VocalMode
+import com.wildktv.app.ui.theme.*
+import kotlinx.coroutines.delay
+
+@Composable
+fun PlayerOverlayScreen(
+    player: ExoPlayer,
+    nowPlaying: NowPlayingUi,
+    nextUp: QueueItemEntity?,
+    liveScoring: LiveScoringState,
+    scoringMode: ScoringMode,
+    aiState: AiSeparationState?,
+    danmakuList: List<DanmakuMessage>,
+    scoreSummary: ScoreSummary?,
+    onExitFullScreen: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkip: () -> Unit,
+    onReplay: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onCycleVocalMode: () -> Unit,
+    onTriggerAiSeparate: () -> Unit,
+    onToggleLyrics: () -> Unit,
+    onAdjustLyricsOffset: (Long) -> Unit,
+    onManualSearchLyrics: (String) -> Unit,
+    onCycleScoringMode: () -> Unit,
+    onDismissScoreNext: () -> Unit,
+    onDismissScoreReplay: () -> Unit
+) {
+    var showControls by remember { mutableStateOf(true) }
+    var lastTouchTime by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var showLyricSearchDialog by remember { mutableStateOf(false) }
+    var lyricQueryInput by remember(nowPlaying.songId) {
+        mutableStateOf(com.wildktv.app.network.LyricsApi.cleanForLyrics(nowPlaying.title))
+    }
+
+    val rootFocusRequester = remember { FocusRequester() }
+    val vocalFocusRequester = remember { FocusRequester() }
+    val keepControlsAlive = {
+        showControls = true
+        lastTouchTime = System.currentTimeMillis()
+    }
+
+    // TV remote Back button cleanly returns to song console instead of exiting the app
+    BackHandler(enabled = true) {
+        when {
+            showLyricSearchDialog -> showLyricSearchDialog = false
+            scoreSummary != null -> onDismissScoreNext()
+            else -> onExitFullScreen()
+        }
+    }
+
+    // Auto-hide controls after 8s of inactivity while playing (kept alive while navigating with TV remote)
+    LaunchedEffect(showControls, lastTouchTime, nowPlaying.isPlaying, showLyricSearchDialog, scoreSummary) {
+        if (showControls && nowPlaying.isPlaying && !showLyricSearchDialog && scoreSummary == null) {
+            delay(8000)
+            if (System.currentTimeMillis() - lastTouchTime >= 7900) {
+                showControls = false
+            }
+        }
+    }
+
+    // Route TV remote focus cleanly between the Vocal/Lyrics control bar and the fullscreen root
+    LaunchedEffect(showControls, showLyricSearchDialog, scoreSummary) {
+        if (showLyricSearchDialog || scoreSummary != null) return@LaunchedEffect
+        if (showControls) {
+            delay(80)
+            runCatching { vocalFocusRequester.requestFocus() }
+        } else {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val k = keyEvent.key
+                val isNavOrOk = k == Key.DirectionUp || k == Key.DirectionDown ||
+                    k == Key.DirectionLeft || k == Key.DirectionRight ||
+                    k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter ||
+                    k == Key.Menu || k == Key.MediaPlayPause || k == Key.Spacebar
+                if (isNavOrOk) {
+                    if (!showControls) {
+                        keepControlsAlive()
+                        return@onPreviewKeyEvent true
+                    } else {
+                        lastTouchTime = System.currentTimeMillis()
+                        if (k == Key.Menu) {
+                            runCatching { vocalFocusRequester.requestFocus() }
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+                false
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                showControls = !showControls
+                lastTouchTime = System.currentTimeMillis()
+            }
+    ) {
+        // 1. Full-screen ExoPlayer Video Surface (never steal TV D-pad focus)
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    keepScreenOn = true
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    this.player = player
+                }
+            },
+            update = { view ->
+                if (view.player != player) view.player = player
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Subtle top & bottom gradient scrims for readability
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(100.dp)
+                .align(Alignment.TopCenter)
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)))
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .align(Alignment.BottomCenter)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+        )
+
+        // 2. Loading spinner
+        if (nowPlaying.isLoading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = KtvNeonPink)
+                    Spacer(Modifier.height(8.dp))
+                    Text("正在缓冲高清 MV...", color = Color.White, fontSize = 13.sp)
+                }
+            }
+        }
+
+        // 3. Top KTV HUD: Song info + Next up + Live Scoring Meter
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            // Left: Back to Console + Title
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(KtvNeonPink)
+                        .tvFocusable(
+                            shape = RoundedCornerShape(22.dp),
+                            onFocused = { keepControlsAlive() },
+                            onClick = onExitFullScreen
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Default.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("点歌台", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            nowPlaying.title.ifBlank { "未播放" },
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (nowPlaying.isOfflineFile) KtvGreen.copy(alpha = 0.25f) else KtvNeonCyan.copy(alpha = 0.25f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                if (nowPlaying.isOfflineFile) "离线MV" else "在线流",
+                                color = if (nowPlaying.isOfflineFile) KtvGreen else KtvNeonCyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        nextUp?.let { "下一首：${it.title} (${it.artist})" } ?: "下一首：待点歌（可随时点左上角点歌台）",
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Right: Live V2 KTV Scoring Dashboard
+            if (scoringMode != ScoringMode.OFF) {
+                LiveScoringHud(liveScoring = liveScoring)
+            }
+        }
+
+        // 4. Floating Danmaku Cheers from Friends' Phones
+        if (danmakuList.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 74.dp, end = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                danmakuList.takeLast(4).forEach { dm ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .border(1.dp, Color(dm.colorHex).copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            "${dm.sender}：${dm.text}",
+                            color = Color(dm.colorHex),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. KTV Dual-Line Color-Wiping Lyrics Overlay
+        if (nowPlaying.showLyricsOverlay) {
+            if (nowPlaying.lyrics.isNotEmpty()) {
+                KtvDualLineLyrics(
+                    lyrics = nowPlaying.lyrics,
+                    positionMs = nowPlaying.positionMs + nowPlaying.lyricsOffsetMs,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (showControls) 108.dp else 28.dp, start = 40.dp, end = 40.dp)
+                )
+            } else if (!nowPlaying.isLoading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (showControls) 114.dp else 32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { showLyricSearchDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        "暂未匹配到同步歌词 · 点击此处或底部「搜词」手动绑定",
+                        color = KtvTextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        // 6. Bottom KTV Control Deck
+        AnimatedVisibility(
+            visible = showControls,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xEB0B0718))
+                        )
+                    )
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+            ) {
+                // Progress slider
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(formatMs(nowPlaying.positionMs), color = Color.White, fontSize = 11.sp)
+                    Slider(
+                        value = if (nowPlaying.durationMs > 0) {
+                            (nowPlaying.positionMs.toFloat() / nowPlaying.durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f,
+                        onValueChange = { frac ->
+                            lastTouchTime = System.currentTimeMillis()
+                            if (nowPlaying.durationMs > 0) onSeek((frac * nowPlaying.durationMs).toLong())
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(22.dp)
+                            .focusProperties { canFocus = false },
+                        colors = SliderDefaults.colors(
+                            thumbColor = KtvNeonPink,
+                            activeTrackColor = KtvNeonPink,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                        )
+                    )
+                    Text(formatMs(nowPlaying.durationMs), color = KtvTextSecondary, fontSize = 11.sp)
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                // KTV Console Action Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left group: Play/Pause, Skip, Replay
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        KtvControlChip(
+                            icon = if (nowPlaying.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            label = if (nowPlaying.isPlaying) "暂停" else "播放",
+                            highlight = KtvNeonPink,
+                            onFocused = { keepControlsAlive() },
+                            onClick = { keepControlsAlive(); onTogglePlayPause() }
+                        )
+                        KtvControlChip(
+                            icon = Icons.Default.SkipNext,
+                            label = "切歌",
+                            onFocused = { keepControlsAlive() },
+                            onClick = { keepControlsAlive(); onSkip() }
+                        )
+                        KtvControlChip(
+                            icon = Icons.Default.Replay,
+                            label = "重唱",
+                            onFocused = { keepControlsAlive() },
+                            onClick = { keepControlsAlive(); onReplay() }
+                        )
+                    }
+
+                    // Center group: 2-Mode Original / Pure Accompaniment
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val isBacking = nowPlaying.vocalMode == VocalMode.ACCOMPANIMENT
+                        val vocalLabel = when {
+                            !isBacking -> "原唱"
+                            nowPlaying.hasAiBacking -> "纯伴奏"
+                            else -> "消原音"
+                        }
+                        KtvControlChip(
+                            icon = Icons.Default.RecordVoiceOver,
+                            label = vocalLabel,
+                            highlight = if (isBacking) KtvNeonCyan else KtvSurfaceElevated,
+                            textColor = if (isBacking) Color(0xFF04121D) else Color.White,
+                            modifier = Modifier.focusRequester(vocalFocusRequester),
+                            onFocused = { keepControlsAlive() },
+                            onClick = { keepControlsAlive(); onCycleVocalMode() }
+                        )
+
+                        if (!nowPlaying.hasAiBacking && nowPlaying.isOfflineFile) {
+                            val sepProgress = if (aiState?.songId == nowPlaying.songId && !aiState.isFailed) {
+                                "${(aiState.progress * 100).toInt()}%"
+                            } else null
+                            SmallPillButton(
+                                text = sepProgress?.let { "配伴奏 $it" } ?: "3秒配纯伴奏",
+                                color = if (sepProgress != null) Color(0xFFD97706) else Color(0xFF0284C7),
+                                onFocused = { keepControlsAlive() }
+                            ) {
+                                keepControlsAlive()
+                                onTriggerAiSeparate()
+                            }
+                        }
+                    }
+
+                    // Right group: Lyrics toggle/offset + Scoring mode
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        KtvControlChip(
+                            icon = Icons.Default.Subtitles,
+                            label = if (nowPlaying.showLyricsOverlay) "歌词开" else "歌词关",
+                            highlight = if (nowPlaying.showLyricsOverlay) KtvViolet else KtvSurfaceElevated,
+                            onFocused = { keepControlsAlive() },
+                            onClick = { keepControlsAlive(); onToggleLyrics() }
+                        )
+                        SmallPillButton("搜词", Color(0xFF0284C7), onFocused = { keepControlsAlive() }) {
+                            keepControlsAlive()
+                            showLyricSearchDialog = true
+                        }
+                        if (nowPlaying.showLyricsOverlay && nowPlaying.lyrics.isNotEmpty()) {
+                            SmallPillButton("-0.5s", KtvSurfaceElevated, onFocused = { keepControlsAlive() }) {
+                                keepControlsAlive()
+                                onAdjustLyricsOffset(-500L)
+                            }
+                            SmallPillButton("+0.5s", KtvSurfaceElevated, onFocused = { keepControlsAlive() }) {
+                                keepControlsAlive()
+                                onAdjustLyricsOffset(500L)
+                            }
+                        }
+                        KtvControlChip(
+                            icon = Icons.Default.GraphicEq,
+                            label = when (scoringMode) {
+                                ScoringMode.AMBIENT_MIC -> "评分:收音"
+                                ScoringMode.LINE_IN -> "评分:内录"
+                                ScoringMode.OFF -> "评分:关"
+                            },
+                            highlight = if (scoringMode == ScoringMode.OFF) KtvSurfaceElevated else Color(0xFFD97706),
+                            onFocused = { keepControlsAlive() },
+                            onClick = { keepControlsAlive(); onCycleScoringMode() }
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "遥控器操作：按任意方向键唤出控制栏 · 左右选「原唱/伴奏」「歌词开关」· 确认键切换 · 返回键回点歌台",
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+            }
+        }
+
+        // 7. End-of-Song Celebration Score Modal
+        if (scoreSummary != null) {
+            ScoreCelebrationModal(
+                summary = scoreSummary,
+                onReplay = onDismissScoreReplay,
+                onNext = onDismissScoreNext
+            )
+        }
+
+        // 8. Manual Lyrics Search & Bind Dialog
+        if (showLyricSearchDialog) {
+            AlertDialog(
+                onDismissRequest = { showLyricSearchDialog = false },
+                containerColor = KtvSurface,
+                title = { Text("搜索并绑定同步歌词", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "输入歌名和歌手（如：邓紫棋 泡沫），绑定后将永久缓存在本地离线可用。",
+                            color = KtvTextSecondary,
+                            fontSize = 12.sp
+                        )
+                        OutlinedTextField(
+                            value = lyricQueryInput,
+                            onValueChange = { lyricQueryInput = it },
+                            singleLine = true,
+                            placeholder = { Text("输入歌名 歌手...") }
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showLyricSearchDialog = false
+                            onManualSearchLyrics(lyricQueryInput)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = KtvNeonPink)
+                    ) {
+                        Text("匹配歌词")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showLyricSearchDialog = false }) {
+                        Text("取消", color = KtvTextSecondary)
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveScoringHud(liveScoring: LiveScoringState) {
+    val animLevel by animateFloatAsState(targetValue = liveScoring.vocalLevel, label = "lvl")
+    val animPitch by animateFloatAsState(targetValue = liveScoring.pitchAccuracy, label = "pitch")
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .border(1.dp, KtvGold.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Score & Combo
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = if (liveScoring.hasMicPermission) "${liveScoring.currentScore}" else "--",
+                color = KtvGold,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(
+                text = if (liveScoring.combo >= 2) "COMBO x${liveScoring.combo}" else "实时评分",
+                color = if (liveScoring.combo >= 2) KtvNeonPink else KtvTextSecondary,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        // Pitch bar + Mic level bar
+        Column(modifier = Modifier.width(120.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    if (liveScoring.lastRating.isNotBlank()) liveScoring.lastRating else "音高 ${liveScoring.detectedNote}",
+                    color = when (liveScoring.lastRating) {
+                        "PERFECT!" -> KtvGold
+                        "GREAT!" -> KtvNeonCyan
+                        else -> Color.White
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    if (liveScoring.mode == ScoringMode.LINE_IN) "内录" else "收音",
+                    color = KtvTextSecondary,
+                    fontSize = 10.sp
+                )
+            }
+
+            // Live pitch indicator bar
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+            ) {
+                // Target zone
+                val tx = size.width * liveScoring.targetPitchPos
+                drawRect(
+                    color = KtvNeonCyan.copy(alpha = 0.45f),
+                    topLeft = Offset((tx - 14f).coerceAtLeast(0f), 0f),
+                    size = androidx.compose.ui.geometry.Size(28f, size.height)
+                )
+                // Singer pitch dot
+                val sx = size.width * animPitch.coerceIn(0.05f, 0.95f)
+                drawCircle(
+                    color = KtvNeonPink,
+                    radius = size.height * 0.5f,
+                    center = Offset(sx, size.height / 2f)
+                )
+            }
+
+            // Live vocal volume bar
+            LinearProgressIndicator(
+                progress = { animLevel },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = KtvGreen,
+                trackColor = Color.White.copy(alpha = 0.12f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun KtvDualLineLyrics(
+    lyrics: List<LyricLine>,
+    positionMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val activeIdx = remember(lyrics, positionMs) {
+        lyrics.indexOfLast { positionMs >= it.startMs }.coerceAtLeast(0)
+    }
+    val currentLine = lyrics.getOrNull(activeIdx) ?: return
+    val nextLine = lyrics.getOrNull(activeIdx + 1)
+    val progress = LyricsParser.lineProgress(currentLine, positionMs)
+
+    val topLine = if (activeIdx % 2 == 0) currentLine else nextLine
+    val bottomLine = if (activeIdx % 2 == 0) nextLine else currentLine
+    val topProgress = if (activeIdx % 2 == 0) progress else 0f
+    val bottomProgress = if (activeIdx % 2 == 1) progress else 0f
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.Black.copy(alpha = 0.42f))
+            .padding(horizontal = 22.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (topLine != null) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                WipingLyricText(
+                    text = topLine.text,
+                    progress = topProgress,
+                    isActive = activeIdx % 2 == 0
+                )
+            }
+        }
+        if (bottomLine != null) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                WipingLyricText(
+                    text = bottomLine.text,
+                    progress = bottomProgress,
+                    isActive = activeIdx % 2 == 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WipingLyricText(
+    text: String,
+    progress: Float,
+    isActive: Boolean
+) {
+    val fontSize = if (isActive) 24.sp else 19.sp
+    val clamped = progress.coerceIn(0f, 1f)
+    Box {
+        // Base white text
+        Text(
+            text = text,
+            color = if (isActive) Color.White else Color.White.copy(alpha = 0.65f),
+            fontSize = fontSize,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        // Pixel-perfect horizontal color-wiping overlay
+        if (isActive && clamped > 0f) {
+            Text(
+                text = text,
+                color = KtvNeonCyan,
+                fontSize = fontSize,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.drawWithContent {
+                    clipRect(right = size.width * clamped) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun KtvControlChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    highlight: Color = KtvSurfaceElevated,
+    textColor: Color = Color.White,
+    modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(highlight)
+            .tvFocusable(
+                shape = RoundedCornerShape(12.dp),
+                onFocused = onFocused,
+                onClick = onClick
+            )
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = textColor, modifier = Modifier.size(16.dp))
+        Text(label, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun ScoreCelebrationModal(
+    summary: ScoreSummary,
+    onReplay: () -> Unit,
+    onNext: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.78f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .width(560.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.linearGradient(listOf(Color(0xFF1F113B), Color(0xFF0E1B33)))
+                )
+                .border(2.dp, KtvGold.copy(alpha = 0.8f), RoundedCornerShape(24.dp))
+                .padding(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            // Left: Giant Score Stamp
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.width(150.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(listOf(KtvGold.copy(alpha = 0.35f), Color.Transparent))
+                        )
+                        .border(3.dp, KtvGold, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "${summary.totalScore}",
+                            color = KtvGold,
+                            fontSize = 42.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text("总分", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(KtvNeonPink)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        "评级 ${summary.rank}",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+            }
+
+            // Right: Breakdown & Actions
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "《${summary.songTitle}》演唱评分",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(summary.comment, color = KtvNeonCyan, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(12.dp))
+
+                ScoreMetricRow("音准 Pitch", summary.pitchScore, KtvNeonPink)
+                ScoreMetricRow("节奏 Rhythm", summary.rhythmScore, KtvNeonCyan)
+                ScoreMetricRow("稳定 Stability", summary.stabilityScore, KtvGold)
+                Text(
+                    "最高连击：${summary.maxCombo} Combo",
+                    color = KtvTextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = onReplay,
+                        colors = ButtonDefaults.buttonColors(containerColor = KtvSurfaceElevated),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("再唱一遍", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onNext,
+                        colors = ButtonDefaults.buttonColors(containerColor = KtvNeonPink),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("下一首", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScoreMetricRow(label: String, score: Int, color: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(label, color = Color.White, fontSize = 12.sp, modifier = Modifier.width(88.dp))
+        LinearProgressIndicator(
+            progress = { (score / 100f).coerceIn(0f, 1f) },
+            modifier = Modifier
+                .weight(1f)
+                .height(7.dp)
+                .clip(RoundedCornerShape(4.dp)),
+            color = color,
+            trackColor = Color.White.copy(alpha = 0.14f)
+        )
+        Text("$score", color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp))
+    }
+}
+
+private fun formatMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    return String.format("%d:%02d", totalSec / 60, totalSec % 60)
+}
