@@ -91,7 +91,7 @@ fun PlayerOverlayScreen(
     val qrBitmap = remember(qrUrl) { qrUrl?.let { generateQr(it) } }
 
     val rootFocusRequester = remember { FocusRequester() }
-    val vocalFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
     val keepControlsAlive = {
         showControls = true
         lastTouchTime = System.currentTimeMillis()
@@ -116,12 +116,12 @@ fun PlayerOverlayScreen(
         }
     }
 
-    // Route TV remote focus cleanly between the Vocal/Lyrics control bar and the fullscreen root
+    // Route TV remote focus cleanly between the Play/Pause button and the fullscreen root
     LaunchedEffect(showControls, showLyricSearchDialog, scoreSummary) {
         if (showLyricSearchDialog || scoreSummary != null) return@LaunchedEffect
         if (showControls) {
             delay(80)
-            runCatching { vocalFocusRequester.requestFocus() }
+            runCatching { playPauseFocusRequester.requestFocus() }
         } else {
             runCatching { rootFocusRequester.requestFocus() }
         }
@@ -147,7 +147,7 @@ fun PlayerOverlayScreen(
                     } else {
                         lastTouchTime = System.currentTimeMillis()
                         if (k == Key.Menu) {
-                            runCatching { vocalFocusRequester.requestFocus() }
+                            runCatching { playPauseFocusRequester.requestFocus() }
                             return@onPreviewKeyEvent true
                         }
                     }
@@ -468,6 +468,7 @@ fun PlayerOverlayScreen(
                             icon = if (nowPlaying.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             label = if (nowPlaying.isPlaying) "暂停" else "播放",
                             highlight = KtvNeonPink,
+                            modifier = Modifier.focusRequester(playPauseFocusRequester),
                             onFocused = { keepControlsAlive() },
                             onClick = { keepControlsAlive(); onTogglePlayPause() }
                         )
@@ -498,7 +499,6 @@ fun PlayerOverlayScreen(
                             label = vocalLabel,
                             highlight = if (isBacking) KtvNeonCyan else KtvSurfaceElevated,
                             textColor = if (isBacking) Color(0xFF04121D) else Color.White,
-                            modifier = Modifier.focusRequester(vocalFocusRequester),
                             onFocused = { keepControlsAlive() },
                             onClick = { keepControlsAlive(); onCycleVocalMode() }
                         )
