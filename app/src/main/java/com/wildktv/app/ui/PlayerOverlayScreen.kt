@@ -95,9 +95,20 @@ fun PlayerOverlayScreen(
     val playPauseFocusRequester = remember { FocusRequester() }
     val consoleButtonFocusRequester = remember { FocusRequester() }
     var isBottomBarFocused by remember { mutableStateOf(false) }
-    val keepControlsAlive = {
+
+    // Only extend auto-hide timer when navigating buttons; NEVER re-open a closing bar!
+    val touchControlsTimer = {
+        lastTouchTime = System.currentTimeMillis()
+    }
+    val openControls = {
         showControls = true
         lastTouchTime = System.currentTimeMillis()
+    }
+    val hideControls = {
+        showControls = false
+        isBottomBarFocused = false
+        runCatching { rootFocusRequester.requestFocus() }
+        Unit
     }
 
     // Option A two-stage TV remote Back:
@@ -106,7 +117,7 @@ fun PlayerOverlayScreen(
         when {
             showLyricSearchDialog -> showLyricSearchDialog = false
             scoreSummary != null -> onDismissScoreNext()
-            showControls -> showControls = false
+            showControls -> hideControls()
             else -> onExitFullScreen()
         }
     }
@@ -116,7 +127,7 @@ fun PlayerOverlayScreen(
         if (showControls && nowPlaying.isPlaying && !showLyricSearchDialog && scoreSummary == null) {
             delay(8000)
             if (System.currentTimeMillis() - lastTouchTime >= 7900) {
-                showControls = false
+                hideControls()
             }
         }
     }
@@ -149,13 +160,13 @@ fun PlayerOverlayScreen(
                     k == Key.Menu || k == Key.MediaPlayPause || k == Key.Spacebar
                 if (isNavOrOk) {
                     if (!showControls) {
-                        keepControlsAlive()
+                        openControls()
                         return@onPreviewKeyEvent true
                     } else {
-                        lastTouchTime = System.currentTimeMillis()
+                        touchControlsTimer()
                         when {
                             k == Key.DirectionDown && isBottomBarFocused -> {
-                                showControls = false
+                                hideControls()
                                 return@onPreviewKeyEvent true
                             }
                             k == Key.DirectionDown && !isBottomBarFocused -> {
@@ -242,11 +253,12 @@ fun PlayerOverlayScreen(
                     Box(
                         modifier = Modifier
                             .focusRequester(consoleButtonFocusRequester)
+                            .focusProperties { canFocus = showControls }
                             .clip(RoundedCornerShape(22.dp))
                             .background(KtvNeonPink)
                             .tvFocusable(
                                 shape = RoundedCornerShape(22.dp),
-                                onFocused = { keepControlsAlive() },
+                                onFocused = { touchControlsTimer() },
                                 onClick = onExitFullScreen
                             )
                             .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -441,6 +453,7 @@ fun PlayerOverlayScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusProperties { canFocus = showControls }
                     .onFocusChanged { isBottomBarFocused = it.hasFocus }
                     .background(
                         Brush.verticalGradient(
@@ -492,20 +505,20 @@ fun PlayerOverlayScreen(
                             label = if (nowPlaying.isPlaying) "暂停" else "播放",
                             highlight = KtvNeonPink,
                             modifier = Modifier.focusRequester(playPauseFocusRequester),
-                            onFocused = { keepControlsAlive() },
-                            onClick = { keepControlsAlive(); onTogglePlayPause() }
+                            onFocused = { touchControlsTimer() },
+                            onClick = { touchControlsTimer(); onTogglePlayPause() }
                         )
                         KtvControlChip(
                             icon = Icons.Default.SkipNext,
                             label = "切歌",
-                            onFocused = { keepControlsAlive() },
-                            onClick = { keepControlsAlive(); onSkip() }
+                            onFocused = { touchControlsTimer() },
+                            onClick = { touchControlsTimer(); onSkip() }
                         )
                         KtvControlChip(
                             icon = Icons.Default.Replay,
                             label = "重唱",
-                            onFocused = { keepControlsAlive() },
-                            onClick = { keepControlsAlive(); onReplay() }
+                            onFocused = { touchControlsTimer() },
+                            onClick = { touchControlsTimer(); onReplay() }
                         )
                     }
 
@@ -522,8 +535,8 @@ fun PlayerOverlayScreen(
                             label = vocalLabel,
                             highlight = if (isBacking) KtvNeonCyan else KtvSurfaceElevated,
                             textColor = if (isBacking) Color(0xFF04121D) else Color.White,
-                            onFocused = { keepControlsAlive() },
-                            onClick = { keepControlsAlive(); onCycleVocalMode() }
+                            onFocused = { touchControlsTimer() },
+                            onClick = { touchControlsTimer(); onCycleVocalMode() }
                         )
 
                         if (!nowPlaying.hasAiBacking && nowPlaying.isOfflineFile) {
@@ -533,9 +546,9 @@ fun PlayerOverlayScreen(
                             SmallPillButton(
                                 text = sepProgress?.let { "配伴奏 $it" } ?: "3秒配纯伴奏",
                                 color = if (sepProgress != null) Color(0xFFD97706) else Color(0xFF0284C7),
-                                onFocused = { keepControlsAlive() }
+                                onFocused = { touchControlsTimer() }
                             ) {
-                                keepControlsAlive()
+                                touchControlsTimer()
                                 onTriggerAiSeparate()
                             }
                         }
@@ -547,20 +560,20 @@ fun PlayerOverlayScreen(
                             icon = Icons.Default.Subtitles,
                             label = if (nowPlaying.showLyricsOverlay) "歌词开" else "歌词关",
                             highlight = if (nowPlaying.showLyricsOverlay) KtvViolet else KtvSurfaceElevated,
-                            onFocused = { keepControlsAlive() },
-                            onClick = { keepControlsAlive(); onToggleLyrics() }
+                            onFocused = { touchControlsTimer() },
+                            onClick = { touchControlsTimer(); onToggleLyrics() }
                         )
-                        SmallPillButton("搜词", Color(0xFF0284C7), onFocused = { keepControlsAlive() }) {
-                            keepControlsAlive()
+                        SmallPillButton("搜词", Color(0xFF0284C7), onFocused = { touchControlsTimer() }) {
+                            touchControlsTimer()
                             showLyricSearchDialog = true
                         }
                         if (nowPlaying.showLyricsOverlay && nowPlaying.lyrics.isNotEmpty()) {
-                            SmallPillButton("-0.5s", KtvSurfaceElevated, onFocused = { keepControlsAlive() }) {
-                                keepControlsAlive()
+                            SmallPillButton("-0.5s", KtvSurfaceElevated, onFocused = { touchControlsTimer() }) {
+                                touchControlsTimer()
                                 onAdjustLyricsOffset(-500L)
                             }
-                            SmallPillButton("+0.5s", KtvSurfaceElevated, onFocused = { keepControlsAlive() }) {
-                                keepControlsAlive()
+                            SmallPillButton("+0.5s", KtvSurfaceElevated, onFocused = { touchControlsTimer() }) {
+                                touchControlsTimer()
                                 onAdjustLyricsOffset(500L)
                             }
                         }
@@ -572,8 +585,8 @@ fun PlayerOverlayScreen(
                                 ScoringMode.OFF -> "评分:关"
                             },
                             highlight = if (scoringMode == ScoringMode.OFF) KtvSurfaceElevated else Color(0xFFD97706),
-                            onFocused = { keepControlsAlive() },
-                            onClick = { keepControlsAlive(); onCycleScoringMode() }
+                            onFocused = { touchControlsTimer() },
+                            onClick = { touchControlsTimer(); onCycleScoringMode() }
                         )
                     }
                 }
