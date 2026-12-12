@@ -134,7 +134,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     val liveScoring: StateFlow<LiveScoringState> = scoringEngine.state
 
     // --- UI States ---
-    private val _selectedTab = MutableStateFlow(KtvTab.ONLINE)
+    private val _selectedTab = MutableStateFlow(KtvTab.LOCAL)
     val selectedTab: StateFlow<KtvTab> = _selectedTab.asStateFlow()
 
     private val _isFullScreenPlayer = MutableStateFlow(false)
