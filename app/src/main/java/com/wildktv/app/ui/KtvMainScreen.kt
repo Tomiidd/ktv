@@ -18,8 +18,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -31,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.wildktv.app.data.ScoringMode
 import com.wildktv.app.ui.theme.*
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun KtvMainScreen(
     vm: KtvViewModel,
@@ -95,8 +99,16 @@ fun KtvMainScreen(
                 Brush.linearGradient(listOf(KtvBgDeep, Color(0xFF130B29), Color(0xFF0A1426)))
             )
     ) {
-        // Main Landscape KTV Console Layout
-        Row(modifier = Modifier.fillMaxSize()) {
+        // Main Landscape KTV Console Layout (block TV focus from leaking behind fullscreen player)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    if (isFullScreen) {
+                        enter = { FocusRequester.Cancel }
+                    }
+                }
+        ) {
             // Left Navigation Rail
             Column(
                 modifier = Modifier

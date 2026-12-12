@@ -1,6 +1,7 @@
 package com.wildktv.app.ui
 
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -12,7 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,6 +97,7 @@ fun PlayerOverlayScreen(
     val playPauseFocusRequester = remember { FocusRequester() }
     val consoleButtonFocusRequester = remember { FocusRequester() }
     var isBottomBarFocused by remember { mutableStateOf(false) }
+    var consumedBackKeyDown by remember { mutableStateOf(false) }
 
     // Only extend auto-hide timer when navigating buttons; NEVER re-open a closing bar!
     val touchControlsTimer = {
@@ -110,16 +113,19 @@ fun PlayerOverlayScreen(
         runCatching { rootFocusRequester.requestFocus() }
         Unit
     }
-
-    // Option A two-stage TV remote Back:
-    // 1st Back hides bottom control bar if open; 2nd Back (when bar hidden) returns to console menu.
-    BackHandler(enabled = true) {
+    val handleBackAction = {
         when {
             showLyricSearchDialog -> showLyricSearchDialog = false
             scoreSummary != null -> onDismissScoreNext()
             showControls -> hideControls()
             else -> onExitFullScreen()
         }
+    }
+
+    // Handles phone swipe-back gestures and fallback Back dispatch
+    BackHandler(enabled = true) {
+        Log.d("WildKTV_Key", "BackHandler fired: showControls=$showControls")
+        handleBackAction()
     }
 
     // Auto-hide controls after 8s of inactivity while playing (kept alive while navigating with TV remote)
@@ -144,16 +150,31 @@ fun PlayerOverlayScreen(
         }
     }
 
+    // CRITICAL: onPreviewKeyEvent MUST be placed BEFORE focusRequester/focusable so it intercepts
+    // keys whether rootFocusRequester OR any child button holds focus!
+    // Use pointerInput(detectTapGestures) instead of clickable() so the root never gets a duplicate focusTarget.
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .focusRequester(rootFocusRequester)
-            .focusable()
             .onPreviewKeyEvent { keyEvent ->
+                val k = keyEvent.key
+                // Intercept physical TV remote Back / Escape immediately on KeyDown (and consume matching KeyUp)
+                if (k == Key.Back || k == Key.Escape) {
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        if (keyEvent.nativeKeyEvent.repeatCount == 0) {
+                            Log.d("WildKTV_Key", "onPreviewKeyEvent Back/Escape KeyDown: showControls=$showControls isBottom=$isBottomBarFocused")
+                            consumedBackKeyDown = true
+                            handleBackAction()
+                        }
+                        return@onPreviewKeyEvent true
+                    } else if (keyEvent.type == KeyEventType.KeyUp && consumedBackKeyDown) {
+                        consumedBackKeyDown = false
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 if (showLyricSearchDialog || scoreSummary != null) return@onPreviewKeyEvent false
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val k = keyEvent.key
                 val isNavOrOk = k == Key.DirectionUp || k == Key.DirectionDown ||
                     k == Key.DirectionLeft || k == Key.DirectionRight ||
                     k == Key.DirectionCenter || k == Key.Enter || k == Key.NumPadEnter ||
@@ -186,12 +207,12 @@ fun PlayerOverlayScreen(
                 }
                 false
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                showControls = !showControls
-                lastTouchTime = System.currentTimeMillis()
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (showControls) hideControls() else openControls()
+                }
             }
     ) {
         // 1. Full-screen ExoPlayer Video Surface (never steal TV D-pad focus)
