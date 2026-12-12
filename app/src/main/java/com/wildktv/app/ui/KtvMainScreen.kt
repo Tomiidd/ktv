@@ -372,8 +372,7 @@ fun KtvMainScreen(
                             onRemove = vm::removeQueueItem,
                             onClearQueue = vm::clearQueue,
                             onSkipNext = { vm.playNextFromQueue(showScoreModalIfEligible = false) },
-                            onShuffleOffline = vm::shuffleOfflineLibraryToQueue,
-                            onToggleLoop = vm::toggleLoopPlayback
+                            onShuffleOffline = vm::shuffleOfflineLibraryToQueue
                         )
                         KtvTab.HOTSPOT -> HotspotQrPane(
                             isServerRunning = isServerRunning,

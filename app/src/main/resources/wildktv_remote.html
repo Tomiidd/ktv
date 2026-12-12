@@ -70,10 +70,9 @@
 </div>
 
 <div class="panel" id="p2">
-  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px">
-    <button class="cyan" style="padding:10px 6px" onclick="ctrl('skip')">▶ 播/切歌</button>
-    <button style="padding:10px 6px" onclick="shuffleOffline()">🔀 离线随机</button>
-    <button id="loopBtn" class="sec" style="padding:10px 6px" onclick="toggleLoop()">🔁 循环:关</button>
+  <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px">
+    <button class="cyan" style="padding:10px 8px" onclick="ctrl('skip')">▶ 开始播 / 切歌</button>
+    <button id="shuffleLoopBtn" class="sec" style="padding:10px 8px" onclick="shuffleOffline()">🔀 离线随机循环</button>
   </div>
   <div id="queueList"></div>
 </div>
@@ -113,11 +112,11 @@ async function refreshState(){
   try{
     const r = await fetch('/api/state'); const d = await r.json();
     document.getElementById('nowPlaying').textContent = d.title ? ('正在唱：'+d.title+' - '+d.artist) : '当前空闲，快来点歌！';
-    document.getElementById('modeBadge').textContent = (d.vocalMode || '') + (d.loopEnabled ? ' · 🔁循环' : '');
-    const lb = document.getElementById('loopBtn');
-    if(lb){
-      lb.textContent = d.loopEnabled ? '🔁 循环:开' : '🔁 循环:关';
-      lb.className = d.loopEnabled ? 'cyan' : 'sec';
+    document.getElementById('modeBadge').textContent = (d.vocalMode || '') + (d.loopEnabled ? ' · 🔀随机循环' : '');
+    const sb = document.getElementById('shuffleLoopBtn');
+    if(sb){
+      sb.textContent = d.loopEnabled ? '🔀 随机循环:开' : '🔀 离线随机循环';
+      sb.className = d.loopEnabled ? '' : 'sec';
     }
     const ql = document.getElementById('queueList');
     if(!d.queue || !d.queue.length){ql.innerHTML='<div class="sub" style="text-align:center;padding:24px">队列空空如也</div>';return;}
@@ -177,8 +176,7 @@ async function addOnline(i,dl){
 async function pin(id){await fetch('/api/queue/pin',{method:'POST',body:JSON.stringify({queueId:id})});toast('已置顶');refreshState();}
 async function delQ(id){await fetch('/api/queue/remove',{method:'POST',body:JSON.stringify({queueId:id})});toast('已移除');refreshState();}
 async function ctrl(a){await fetch('/api/control',{method:'POST',body:JSON.stringify({action:a})});toast('已发送指令');setTimeout(refreshState,300);}
-async function shuffleOffline(){await fetch('/api/control',{method:'POST',body:JSON.stringify({action:'shuffle_offline'})});toast('已随机排入离线曲库！');setTimeout(refreshState,450);}
-async function toggleLoop(){await fetch('/api/control',{method:'POST',body:JSON.stringify({action:'toggle_loop'})});setTimeout(refreshState,300);}
+async function shuffleOffline(){await fetch('/api/control',{method:'POST',body:JSON.stringify({action:'shuffle_offline'})});setTimeout(refreshState,400);}
 async function sendDm(){const el=document.getElementById('dmText');if(!el.value.trim())return;await quickDm(el.value.trim());el.value='';}
 async function quickDm(text){await fetch('/api/danmaku',{method:'POST',body:JSON.stringify({text,sender:nick()})});toast('弹幕已发到大屏！');}
 function fmt(s){return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}

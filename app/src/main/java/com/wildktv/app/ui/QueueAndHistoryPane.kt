@@ -32,8 +32,7 @@ fun QueueAndHistoryPane(
     onRemove: (Long) -> Unit,
     onClearQueue: () -> Unit,
     onSkipNext: () -> Unit,
-    onShuffleOffline: () -> Unit,
-    onToggleLoop: () -> Unit
+    onShuffleOffline: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -61,11 +60,10 @@ fun QueueAndHistoryPane(
                     Text("已点歌曲队列（${queue.size}）", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallPillButton("随机播", KtvNeonPink, onClick = onShuffleOffline)
                     SmallPillButton(
-                        if (isLoopEnabled) "循环:开" else "循环:关",
-                        if (isLoopEnabled) KtvNeonCyan.copy(alpha = 0.85f) else KtvSurfaceElevated,
-                        onClick = onToggleLoop
+                        if (isLoopEnabled) "随机循环:开" else "离线随机循环",
+                        if (isLoopEnabled) KtvNeonCyan.copy(alpha = 0.85f) else KtvNeonPink,
+                        onClick = onShuffleOffline
                     )
                     SmallPillButton("切歌", KtvViolet, onClick = onSkipNext)
                     if (queue.isNotEmpty()) {

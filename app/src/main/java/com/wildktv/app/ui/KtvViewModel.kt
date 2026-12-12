@@ -793,18 +793,18 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     fun clearQueue() {
         viewModelScope.launch {
             dao.clearQueue()
+            _isLoopEnabled.value = false
             showToast("已清空点歌队列")
         }
     }
 
-    fun toggleLoopPlayback() {
-        val next = !_isLoopEnabled.value
-        _isLoopEnabled.value = next
-        showToast(if (next) "循环播放：已开启（唱完自动循环）" else "循环播放：已关闭")
-    }
-
     fun shuffleOfflineLibraryToQueue() {
         viewModelScope.launch {
+            if (_isLoopEnabled.value) {
+                _isLoopEnabled.value = false
+                showToast("已关闭离线随机循环")
+                return@launch
+            }
             val allOffline = withContext(Dispatchers.IO) {
                 PortableLibraryHelper.mergeWithoutDuplicates(dao.getDownloadedSongsSync(), usbSongs.value)
             }
@@ -830,12 +830,13 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                         coverUrl = song.localCoverPath ?: song.coverUrl,
                         durationSec = song.durationSec,
                         sourceBvid = song.sourceBvid,
-                        orderedBy = "离线随机",
+                        orderedBy = "随机循环",
                         position = basePos + idx
                     )
                 )
             }
-            showToast("已随机排列 ${shuffled.size} 首离线歌曲到队列")
+            _isLoopEnabled.value = true
+            showToast("已开启离线随机循环（共 ${shuffled.size} 首）")
             if (_nowPlaying.value.songId.isBlank()) {
                 playNextFromQueue(showScoreModalIfEligible = false)
             }
@@ -1380,7 +1381,6 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 "replay" -> replayCurrent()
                 "vocal_mode" -> cycleVocalMode()
                 "shuffle_offline" -> shuffleOfflineLibraryToQueue()
-                "toggle_loop" -> toggleLoopPlayback()
                 "key_up" -> adjustKeyShift(1)
                 "key_down" -> adjustKeyShift(-1)
             }
