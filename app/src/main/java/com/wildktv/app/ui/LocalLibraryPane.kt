@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -49,6 +51,7 @@ fun LocalLibraryPane(
     onGoToOnline: () -> Unit
 ) {
     var newestFirst by remember { mutableStateOf(true) }
+    var pendingDeleteSong by remember { mutableStateOf<SongEntity?>(null) }
 
     val filtered = remember(songs, filter, newestFirst) {
         val q = filter.trim().lowercase()
@@ -306,11 +309,73 @@ fun LocalLibraryPane(
                         onPlayNow = { onPlayNow(song) },
                         onEnqueue = { onEnqueue(song) },
                         onAiSeparate = { onAiSeparate(song) },
-                        onDelete = { onDelete(song) }
+                        onDelete = { pendingDeleteSong = song }
                     )
                 }
             }
         }
+    }
+
+    pendingDeleteSong?.let { target ->
+        val cancelFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(target.id) {
+            kotlinx.coroutines.delay(50)
+            runCatching { cancelFocusRequester.requestFocus() }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSong = null },
+            containerColor = KtvSurface,
+            title = {
+                Text(
+                    "确认删除歌曲？",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                val loc = if (target.isUsbStorage) "U 盘" else "本机"
+                Text(
+                    "确定要删除《${target.title}》吗？\n删除后将同时清理${loc}中该歌曲的视频、伴奏与歌词文件。",
+                    color = KtvTextSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            dismissButton = {
+                Box(
+                    modifier = Modifier
+                        .focusRequester(cancelFocusRequester)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(KtvSurfaceElevated)
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            onClick = { pendingDeleteSong = null }
+                        )
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("取消", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFDC2626))
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            onClick = {
+                                val toDelete = target
+                                pendingDeleteSong = null
+                                onDelete(toDelete)
+                            }
+                        )
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("确认删除", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }
 
