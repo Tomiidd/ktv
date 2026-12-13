@@ -371,27 +371,39 @@ class SongDownloader(
             val buffer = ByteBuffer.allocateDirect(maxInput)
             val info = MediaCodec.BufferInfo()
 
-            fun copyAllSamples(extractor: MediaExtractor, targetTrack: Int) {
+            fun copyAllSamples(extractor: MediaExtractor, targetTrack: Int, preserveOutOfOrderPts: Boolean) {
                 var lastPts = -1L
                 while (true) {
                     buffer.clear()
                     val size = extractor.readSampleData(buffer, 0)
                     if (size < 0) break
                     val rawPts = extractor.sampleTime.coerceAtLeast(0L)
-                    val pts = if (rawPts <= lastPts) lastPts + 1L else rawPts
+                    // Video streams (H.264/HEVC High/Main profile) use B-frames, so MediaExtractor
+                    // yields samples in decode order with non-monotonic PTS. Clamping PTS to
+                    // monotonically increasing values collapses B-frames into 1us bursts and turns
+                    // smooth 25/30/60fps videos into a 3-6fps slideshow. Android API 24+ MediaMuxer
+                    // natively supports out-of-order video PTS and writes proper stts + ctts boxes.
+                    val pts = if (preserveOutOfOrderPts) {
+                        rawPts
+                    } else {
+                        if (rawPts <= lastPts) lastPts + 1L else rawPts
+                    }
                     lastPts = pts
                     info.offset = 0
                     info.size = size
                     info.presentationTimeUs = pts
-                    @Suppress("WrongConstant")
-                    info.flags = extractor.sampleFlags
+                    info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
                     muxer.writeSampleData(targetTrack, buffer, info)
                     extractor.advance()
                 }
             }
 
-            copyAllSamples(vExtractor, muxVideoTrack)
-            copyAllSamples(aExtractor, muxAudioTrack)
+            copyAllSamples(vExtractor, muxVideoTrack, preserveOutOfOrderPts = true)
+            copyAllSamples(aExtractor, muxAudioTrack, preserveOutOfOrderPts = false)
             muxer.stop()
         } finally {
             runCatching { muxer?.release() }
