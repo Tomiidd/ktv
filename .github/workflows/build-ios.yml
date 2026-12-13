@@ -1,0 +1,61 @@
+name: Build WildKTV iPadOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          xcodegen generate
+
+      - name: Build WildKTV.app (Release arm64, unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project WildKTV.xcodeproj \
+            -scheme WildKTV \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package WildKTV-iPad.ipa
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/WildKTV.app"
+          test -d "$APP_PATH"
+          rm -rf Payload WildKTV-iPad.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -y WildKTV-iPad.ipa Payload
+          ls -lh WildKTV-iPad.ipa
+
+      - name: Upload WildKTV-iPad.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WildKTV-iPad-ipa
+          path: ios/WildKTV-iPad.ipa
+          retention-days: 30
