@@ -315,10 +315,8 @@ fun LocalLibraryPane(
                 items(filtered, key = { it.id }) { song ->
                     LocalSongCard(
                         song = song,
-                        isSeparating = aiState?.songId == song.id && !aiState.isFailed,
                         onPlayNow = { onPlayNow(song) },
                         onEnqueue = { onEnqueue(song) },
-                        onAiSeparate = { onAiSeparate(song) },
                         onDelete = { pendingDeleteSong = song }
                     )
                 }
@@ -395,10 +393,8 @@ fun LocalLibraryPane(
 @Composable
 private fun LocalSongCard(
     song: SongEntity,
-    isSeparating: Boolean,
     onPlayNow: () -> Unit,
     onEnqueue: () -> Unit,
-    onAiSeparate: () -> Unit,
     onDelete: () -> Unit
 ) {
     // Avoid synchronous File.exists() USB stat() syscalls on Main Thread while scrolling;
@@ -407,7 +403,6 @@ private fun LocalSongCard(
         song.localCoverPath?.takeIf { it.isNotBlank() }?.let { File(it) }
             ?: song.coverUrl.takeIf { it.isNotBlank() }
     }
-    val hasAiBacking = !song.localBackingPath.isNullOrBlank()
 
     Row(
         modifier = Modifier
@@ -457,32 +452,15 @@ private fun LocalSongCard(
         Spacer(Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    song.title,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                TvFocusIconButton(
-                    onClick = onDelete,
-                    size = 26.dp
-                ) {
-                    Icon(
-                        Icons.Default.DeleteOutline,
-                        contentDescription = "删除缓存",
-                        tint = KtvTextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+            Text(
+                song.title,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(Modifier.height(2.dp))
             val mb = song.fileSizeBytes / (1024f * 1024f)
             val lrcTag = if (!song.localLyricsPath.isNullOrBlank()) " · 含歌词" else ""
@@ -497,20 +475,7 @@ private fun LocalSongCard(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallPillButton("立即唱", KtvNeonPink, onClick = onPlayNow)
                 SmallPillButton("+点歌", KtvViolet, onClick = onEnqueue)
-                if (!hasAiBacking) {
-                    if (isSeparating) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(KtvGold.copy(alpha = 0.2f))
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                        ) {
-                            Text("配伴奏中...", color = KtvGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        SmallPillButton("配伴奏", Color(0xFF0284C7), onClick = onAiSeparate)
-                    }
-                }
+                SmallPillButton("删除", Color(0xFF7F1D1D), onClick = onDelete)
             }
         }
     }
