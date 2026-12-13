@@ -93,10 +93,10 @@ final class BilibiliApi {
         defaults.removeObject(forKey: AuthKeys.dedeUserId)
         defaults.removeObject(forKey: AuthKeys.uname)
         defaults.removeObject(forKey: AuthKeys.isVip)
-        lock.lock()
-        cachedMixinKey = nil
-        mixinKeyFetchedAt = nil
-        lock.unlock()
+        lock.withLock {
+            cachedMixinKey = nil
+            mixinKeyFetchedAt = nil
+        }
     }
 
     private func buildAuthCookiePrefix() -> String {
@@ -127,9 +127,7 @@ final class BilibiliApi {
     func ensureCookie(forceRefresh: Bool = false) async -> String {
         let authPrefix = buildAuthCookiePrefix()
         if !forceRefresh {
-            lock.lock()
-            let existing = cachedBuvidCookie
-            lock.unlock()
+            let existing = lock.withLock { cachedBuvidCookie }
             if let buvid = existing {
                 return authPrefix.isEmpty ? buvid : "\(authPrefix); \(buvid)"
             }
@@ -150,9 +148,9 @@ final class BilibiliApi {
                 }
             }
         }
-        lock.lock()
-        cachedBuvidCookie = resolved
-        lock.unlock()
+        lock.withLock {
+            cachedBuvidCookie = resolved
+        }
         return authPrefix.isEmpty ? resolved : "\(authPrefix); \(resolved)"
     }
 
@@ -230,10 +228,10 @@ final class BilibiliApi {
                 defaults.set(sess, forKey: AuthKeys.sessdata)
                 defaults.set(extracted["bili_jct"] ?? "", forKey: AuthKeys.biliJct)
                 defaults.set(extracted["DedeUserID"] ?? "", forKey: AuthKeys.dedeUserId)
-                lock.lock()
-                cachedMixinKey = nil
-                mixinKeyFetchedAt = nil
-                lock.unlock()
+                lock.withLock {
+                    cachedMixinKey = nil
+                    mixinKeyFetchedAt = nil
+                }
                 let account = await refreshAccountProfile()
                 return BiliQrPollResult(code: 0, message: "登录成功！已解锁 1080P 超清画质", account: account)
             default:
@@ -272,12 +270,15 @@ final class BilibiliApi {
     // MARK: - WBI Signing
 
     private func ensureWbiMixinKey() async -> String? {
-        lock.lock()
-        if let key = cachedMixinKey, let ts = mixinKeyFetchedAt, Date().timeIntervalSince(ts) < 1800 {
-            lock.unlock()
+        let cached: String? = lock.withLock {
+            if let key = cachedMixinKey, let ts = mixinKeyFetchedAt, Date().timeIntervalSince(ts) < 1800 {
+                return key
+            }
+            return nil
+        }
+        if let key = cached {
             return key
         }
-        lock.unlock()
 
         let cookie = await ensureCookie()
         guard let req = buildApiRequest(urlString: "https://api.bilibili.com/x/web-interface/nav", cookie: cookie),
@@ -300,10 +301,10 @@ final class BilibiliApi {
         for i in 0..<32 {
             mixin.append(orig[Self.mixinKeyEncTab[i]])
         }
-        lock.lock()
-        cachedMixinKey = mixin
-        mixinKeyFetchedAt = Date()
-        lock.unlock()
+        lock.withLock {
+            cachedMixinKey = mixin
+            mixinKeyFetchedAt = Date()
+        }
         return mixin
     }
 

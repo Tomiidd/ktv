@@ -244,14 +244,14 @@ final class DualTrackPlayer {
                     unprepare: tapUnprepareCallback,
                     process: tapProcessCallback
                 )
-                var tapOut: Unmanaged<MTAudioProcessingTap>?
+                var tapOut: MTAudioProcessingTap?
                 let err = MTAudioProcessingTapCreate(
                     kCFAllocatorDefault,
                     &callbacks,
                     kMTAudioProcessingTapCreationFlag_PostEffects,
                     &tapOut
                 )
-                if err == noErr, let tap = tapOut?.takeRetainedValue() {
+                if err == noErr, let tap = tapOut {
                     let params = AVMutableAudioMixInputParameters(track: aTrack)
                     params.audioTapProcessor = tap
                     let mix = AVMutableAudioMix()
