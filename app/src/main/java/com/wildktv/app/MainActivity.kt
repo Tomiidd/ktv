@@ -9,6 +9,9 @@ import android.content.pm.PackageManager
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -48,19 +51,27 @@ class MainActivity : ComponentActivity() {
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        viewModel.refreshUsbStorage(announce = true)
+        viewModel.refreshUsbStorage(announce = true, forceRescan = true)
     }
+
+    private val otgSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onReturnedFromOtgSettings()
+    }
+
+    private var storageVolumeCallback: Any? = null
 
     private val usbMediaReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_MEDIA_MOUNTED -> viewModel.refreshUsbStorage(announce = true)
+                Intent.ACTION_MEDIA_MOUNTED -> viewModel.onUsbVolumeMounted()
                 Intent.ACTION_MEDIA_UNMOUNTED,
                 Intent.ACTION_MEDIA_EJECT,
                 Intent.ACTION_MEDIA_REMOVED,
-                Intent.ACTION_MEDIA_BAD_REMOVAL -> viewModel.refreshUsbStorage(announce = false)
+                Intent.ACTION_MEDIA_BAD_REMOVAL -> viewModel.onUsbVolumeUnmounted()
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> viewModel.scheduleUsbRescanDelayed(announce = true)
-                UsbManager.ACTION_USB_DEVICE_DETACHED -> viewModel.scheduleUsbRescanDelayed(announce = false)
+                UsbManager.ACTION_USB_DEVICE_DETACHED -> viewModel.onUsbVolumeUnmounted()
             }
         }
     }
@@ -101,6 +112,15 @@ class MainActivity : ComponentActivity() {
                         }.onFailure {
                             viewModel.showToast("无法自动打开权限页，请在系统设置中授予星野KTV存储权限")
                         }
+                    },
+                    onRequestEnableOtg = {
+                        viewModel.requestEnableOtg {
+                            runCatching {
+                                otgSettingsLauncher.launch(viewModel.buildOtgSettingsIntent())
+                            }.onFailure {
+                                viewModel.showToast("请手动打开手机「设置 → 系统设置 → OTG 连接」")
+                            }
+                        }
                     }
                 )
             }
@@ -109,12 +129,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshUsbStorage(announce = false)
+        viewModel.onAppForegrounded()
     }
 
     override fun onStop() {
         super.onStop()
-        viewModel.pauseForBackground()
+        viewModel.onAppBackgrounded()
     }
 
     override fun onDestroy() {
@@ -122,6 +142,7 @@ class MainActivity : ComponentActivity() {
             viewModel.stopPlaybackCompletely()
         }
         runCatching { unregisterReceiver(usbMediaReceiver) }
+        unregisterStorageVolumeCallback()
         super.onDestroy()
     }
 
@@ -147,6 +168,38 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             registerReceiver(usbMediaReceiver, usbFilter)
         }
+        registerStorageVolumeCallback()
+    }
+
+    private fun registerStorageVolumeCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val sm = getSystemService(Context.STORAGE_SERVICE) as StorageManager
+            val cb = object : StorageManager.StorageVolumeCallback() {
+                override fun onStateChanged(volume: StorageVolume) {
+                    if (!volume.isRemovable || volume.isPrimary) return
+                    when (volume.state) {
+                        Environment.MEDIA_MOUNTED -> viewModel.onUsbVolumeMounted()
+                        Environment.MEDIA_UNMOUNTED,
+                        Environment.MEDIA_REMOVED,
+                        Environment.MEDIA_EJECTING,
+                        Environment.MEDIA_BAD_REMOVAL -> viewModel.onUsbVolumeUnmounted()
+                    }
+                }
+            }
+            sm.registerStorageVolumeCallback(ContextCompat.getMainExecutor(this), cb)
+            storageVolumeCallback = cb
+        }
+    }
+
+    private fun unregisterStorageVolumeCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val cb = storageVolumeCallback as? StorageManager.StorageVolumeCallback ?: return
+        runCatching {
+            val sm = getSystemService(Context.STORAGE_SERVICE) as StorageManager
+            sm.unregisterStorageVolumeCallback(cb)
+        }
+        storageVolumeCallback = null
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

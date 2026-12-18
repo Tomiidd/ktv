@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -428,6 +430,12 @@ object PortableLibraryHelper {
     }
 }
 
+data class OplusOtgState(
+    val isSupported: Boolean = false,
+    val isEnabled: Boolean = true,
+    val canAutoManage: Boolean = false
+)
+
 /**
  * Manages external USB OTG / TV USB volume detection, persistent storage target preference,
  * automatic scanning of USB/WildKTV/, and safe deduplicating migration.
@@ -438,9 +446,22 @@ class UsbStorageManager(private val context: Context) {
         private const val TAG = "WildKTV_USB"
         private const val PREFS_NAME = "wildktv_storage_prefs"
         private const val KEY_STORAGE_TARGET = "storage_target"
+        private const val OPLUS_OTG_FEATURE = "oplus.typecotg.connection.menu.support"
+        private const val KEY_OPLUS_OTG_SUPPORT = "persist.sys.oplus.otg_support"
+        private const val SYSFS_OPLUS_OTG_SWITCH = "/sys/class/oplus_chg/usb/otg_switch"
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val scanMutex = Mutex()
+    private var lastScannedPermGranted: Boolean? = null
+    private var lastScannedFingerprint: List<Triple<String, Boolean, Long>>? = null
+
+    val supportsOplusOtgSwitch: Boolean by lazy {
+        runCatching {
+            context.packageManager.hasSystemFeature(OPLUS_OTG_FEATURE) ||
+                Settings.Global.getString(context.contentResolver, KEY_OPLUS_OTG_SUPPORT) != null
+        }.getOrDefault(false)
+    }
 
     private val _storageTarget = MutableStateFlow(loadSavedTarget())
     val storageTarget: StateFlow<StorageTarget> = _storageTarget.asStateFlow()
@@ -459,6 +480,89 @@ class UsbStorageManager(private val context: Context) {
 
     private val _migrationState = MutableStateFlow<MigrationState?>(null)
     val migrationState: StateFlow<MigrationState?> = _migrationState.asStateFlow()
+
+    private val _oplusOtgState = MutableStateFlow(OplusOtgState())
+    val oplusOtgState: StateFlow<OplusOtgState> = _oplusOtgState.asStateFlow()
+
+    fun canWriteSecureSettings(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_SECURE_SETTINGS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun readSysfsOtgSwitch(): Boolean? {
+        return runCatching {
+            val f = File(SYSFS_OPLUS_OTG_SWITCH)
+            if (f.exists() && f.canRead()) {
+                f.readText().trim() == "1"
+            } else null
+        }.getOrNull()
+    }
+
+    fun refreshOplusOtgState(): OplusOtgState {
+        if (!supportsOplusOtgSwitch) {
+            val state = OplusOtgState(isSupported = false, isEnabled = true, canAutoManage = false)
+            _oplusOtgState.value = state
+            return state
+        }
+        val canAuto = canWriteSecureSettings()
+        val enabled = if (_activeUsbVolume.value != null) {
+            true
+        } else {
+            val globalOn = runCatching {
+                Settings.Global.getInt(context.contentResolver, KEY_OPLUS_OTG_SUPPORT, 0) == 1
+            }.getOrDefault(false)
+            val hwOn = readSysfsOtgSwitch()
+            if (hwOn != null) hwOn else globalOn
+        }
+        val state = OplusOtgState(isSupported = true, isEnabled = enabled, canAutoManage = canAuto)
+        _oplusOtgState.value = state
+        return state
+    }
+
+    /**
+     * Attempts to auto-enable OTG or refresh ColorOS/realme UI's 10-minute OTG auto-off timer
+     * when WRITE_SECURE_SETTINGS has been granted via ADB. Runs strictly on Dispatchers.IO.
+     */
+    suspend fun tryEnableOplusOtg(refreshTimerIfAlreadyOn: Boolean = false): OplusOtgState =
+        withContext(Dispatchers.IO) {
+            if (!supportsOplusOtgSwitch) {
+                return@withContext refreshOplusOtgState()
+            }
+            if (canWriteSecureSettings()) {
+                runCatching {
+                    val cr = context.contentResolver
+                    val cur = Settings.Global.getInt(cr, KEY_OPLUS_OTG_SUPPORT, 0)
+                    if (cur != 1) {
+                        Settings.Global.putInt(cr, KEY_OPLUS_OTG_SUPPORT, 1)
+                    } else if (refreshTimerIfAlreadyOn && _activeUsbVolume.value == null) {
+                        // Writing 0 -> 1 triggers SystemUI OtgHelper's ContentObserver to reset
+                        // the 10-minute ACTION_CLOSE_OTG countdown back to a fresh 10 minutes.
+                        Settings.Global.putInt(cr, KEY_OPLUS_OTG_SUPPORT, 0)
+                        Settings.Global.putInt(cr, KEY_OPLUS_OTG_SUPPORT, 1)
+                    }
+                    Unit
+                }.onFailure {
+                    Log.w(TAG, "Oplus OTG Settings.Global write skipped: ${it.message}")
+                }
+            }
+            refreshOplusOtgState()
+        }
+
+    /**
+     * Returns the safest publicly launchable Settings Intent to let the user toggle OTG.
+     * Avoids OEM signature-protected actions that throw SecurityException.
+     */
+    fun buildOtgSettingsIntent(): Intent {
+        val pm = context.packageManager
+        val searchIntent = Intent("android.settings.APP_SEARCH_SETTINGS")
+        val searchInfo = runCatching { pm.resolveActivity(searchIntent, 0)?.activityInfo }.getOrNull()
+        if (searchInfo != null && searchInfo.exported && searchInfo.permission == null) {
+            return searchIntent
+        }
+        return Intent(Settings.ACTION_SETTINGS)
+    }
 
     private fun loadSavedTarget(): StorageTarget {
         val raw = prefs.getString(KEY_STORAGE_TARGET, StorageTarget.INTERNAL.name)
@@ -501,38 +605,64 @@ class UsbStorageManager(private val context: Context) {
 
     /**
      * Detects all mounted removable USB drives and scans their WildKTV/ directory.
+     * When [forceRescan] is false and the mounted volumes + WildKTV/ mtime are unchanged,
+     * skips redundant USB filesystem walks (<1ms fast-path for onResume).
      * Returns pair of (previousUsbVolumeId, currentUsbVolume).
      */
-    suspend fun refreshAndScan(): Pair<String?, UsbVolumeInfo?> = withContext(Dispatchers.IO) {
-        val permGranted = checkStoragePermission()
-        _hasStoragePermission.value = permGranted
+    suspend fun refreshAndScan(forceRescan: Boolean = true): Pair<String?, UsbVolumeInfo?> =
+        withContext(Dispatchers.IO) {
+            scanMutex.withLock {
+                val permGranted = checkStoragePermission()
+                _hasStoragePermission.value = permGranted
 
-        val prevVolId = _activeUsbVolume.value?.id
-        val volumes = detectMountedUsbVolumes()
-        _connectedVolumes.value = volumes
-        val primaryUsb = volumes.firstOrNull()
-        _activeUsbVolume.value = primaryUsb
+                val prevVolId = _activeUsbVolume.value?.id
+                val volumes = detectMountedUsbVolumes()
+                _connectedVolumes.value = volumes
+                val primaryUsb = volumes.firstOrNull()
+                _activeUsbVolume.value = primaryUsb
 
-        if (primaryUsb != null && permGranted) {
-            val allScanned = mutableListOf<SongEntity>()
-            val seenIds = HashSet<String>()
-            for (vol in volumes) {
-                val libDir = File(vol.libraryPath)
-                if (libDir.exists() && libDir.isDirectory) {
-                    val found = PortableLibraryHelper.scanLibraryDir(libDir)
-                    for (song in found) {
-                        if (seenIds.add(song.id)) allScanned.add(song)
+                if (primaryUsb != null && permGranted) {
+                    val fingerprint = volumes.map { vol ->
+                        val libDir = File(vol.libraryPath)
+                        val exists = libDir.exists() && libDir.isDirectory
+                        Triple(vol.id, exists, if (exists) libDir.lastModified() else 0L)
                     }
-                }
-            }
-            _usbSongs.value = allScanned.sortedByDescending { it.addedAt }
-            Log.i(TAG, "Scanned USB WildKTV/: ${allScanned.size} songs across ${volumes.size} USB volume(s)")
-        } else {
-            _usbSongs.value = emptyList()
-        }
+                    val canSkipWalk = !forceRescan &&
+                        lastScannedPermGranted == true &&
+                        lastScannedFingerprint == fingerprint
 
-        prevVolId to primaryUsb
-    }
+                    if (!canSkipWalk) {
+                        val allScanned = mutableListOf<SongEntity>()
+                        val seenIds = HashSet<String>()
+                        for (vol in volumes) {
+                            val libDir = File(vol.libraryPath)
+                            if (libDir.exists() && libDir.isDirectory) {
+                                val found = PortableLibraryHelper.scanLibraryDir(libDir)
+                                for (song in found) {
+                                    if (seenIds.add(song.id)) allScanned.add(song)
+                                }
+                            }
+                        }
+                        _usbSongs.value = allScanned.sortedByDescending { it.addedAt }
+                        lastScannedPermGranted = true
+                        lastScannedFingerprint = fingerprint
+                        Log.i(TAG, "Scanned USB WildKTV/: ${allScanned.size} songs across ${volumes.size} USB volume(s)")
+                    }
+                } else {
+                    if (_usbSongs.value.isNotEmpty()) {
+                        _usbSongs.value = emptyList()
+                    }
+                    lastScannedPermGranted = permGranted
+                    lastScannedFingerprint = null
+                }
+
+                if (supportsOplusOtgSwitch) {
+                    refreshOplusOtgState()
+                }
+
+                prevVolId to primaryUsb
+            }
+        }
 
     /**
      * Resolves active USB library directory (creating WildKTV/ if needed) when writing/downloading to USB.

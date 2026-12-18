@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.wildktv.app.data.AiSeparationState
+import com.wildktv.app.data.OplusOtgState
 import com.wildktv.app.data.SongEntity
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
@@ -46,6 +47,7 @@ fun LocalLibraryPane(
     activeUsbVolume: UsbVolumeInfo?,
     usbSongCount: Int,
     hasStoragePermission: Boolean,
+    oplusOtgState: OplusOtgState = OplusOtgState(),
     focusRestoreSongId: String? = null,
     focusRestoreTick: Int = 0,
     onFocusRestoreFallback: () -> Unit = {},
@@ -56,6 +58,7 @@ fun LocalLibraryPane(
     onDelete: (SongEntity) -> Unit,
     onImportLocalClick: () -> Unit,
     onRequestStoragePermission: () -> Unit,
+    onRequestEnableOtg: () -> Unit = {},
     onGoToOnline: () -> Unit
 ) {
     var sortByName by remember { mutableStateOf(false) }
@@ -232,6 +235,36 @@ fun LocalLibraryPane(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
+            }
+        }
+
+        if (activeUsbVolume == null && oplusOtgState.isSupported && !oplusOtgState.isEnabled) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF102436))
+                    .border(1.dp, KtvNeonCyan.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Usb, contentDescription = null, tint = KtvNeonCyan, modifier = Modifier.size(18.dp))
+                    Text(
+                        "手机 OTG 开关未开启，如需读取外接 U 盘请点右侧开启「OTG 连接」",
+                        color = KtvNeonCyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                SmallPillButton("开启 OTG", KtvNeonCyan, onClick = onRequestEnableOtg)
             }
         }
 

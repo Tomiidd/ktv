@@ -37,6 +37,7 @@ import com.wildktv.app.data.DanmakuMessage
 import com.wildktv.app.data.DownloadTaskState
 import com.wildktv.app.data.MigrationState
 import com.wildktv.app.data.OnlineTrack
+import com.wildktv.app.data.OplusOtgState
 import com.wildktv.app.data.PinyinHelper
 import com.wildktv.app.data.PortableLibraryHelper
 import com.wildktv.app.data.QueueItemEntity
@@ -125,6 +126,11 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     val hasStoragePermission: StateFlow<Boolean> = usbStorageManager.hasStoragePermission
     val activeUsbVolume: StateFlow<UsbVolumeInfo?> = usbStorageManager.activeUsbVolume
     val migrationState: StateFlow<MigrationState?> = usbStorageManager.migrationState
+    val oplusOtgState: StateFlow<OplusOtgState> = usbStorageManager.oplusOtgState
+
+    private var usbBurstScanJob: Job? = null
+    private var otgKeepAliveJob: Job? = null
+    private var isAppInForeground: Boolean = false
 
     val biliAccount: StateFlow<BiliAccountInfo> = bilibiliApi.accountState
 
@@ -409,6 +415,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     // --- External USB Expansion Library & Storage Target ---
     fun buildStoragePermissionIntent() = usbStorageManager.buildPermissionSettingsIntent()
+    fun buildOtgSettingsIntent() = usbStorageManager.buildOtgSettingsIntent()
 
     fun setStorageTarget(target: StorageTarget) {
         usbStorageManager.setStorageTarget(target)
@@ -426,75 +433,196 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         }
     }
 
-    fun refreshUsbStorage(announce: Boolean = false) {
+    /**
+     * Called from MainActivity.onResume().
+     * Handles BOTH user orders seamlessly with minimal overhead:
+     * 1. U-drive plugged in BEFORE opening app: fast-path scan (<1ms if unchanged), auto-enables OTG
+     *    if permitted, and runs a bounded burst rescan to catch drives still mounting.
+     * 2. App opened BEFORE plugging in U-drive: enables OTG upfront and keeps ColorOS/realme's
+     *    10-minute OTG auto-off timer refreshed passively every 8 minutes while foregrounded.
+     */
+    fun onAppForegrounded() {
+        isAppInForeground = true
         viewModelScope.launch {
-            val (prevId, currentVol) = usbStorageManager.refreshAndScan()
-            val usbCount = usbStorageManager.usbSongs.value.size
-            val permOk = usbStorageManager.hasStoragePermission.value
-
-            when {
-                currentVol != null && (prevId == null || announce) -> {
-                    if (permOk) {
-                        showToast("已加载 U 盘曲库（${currentVol.label}）：发现 $usbCount 首歌曲")
-                    } else {
-                        showToast("检测到外接 U 盘，请前往「扫码/设置」授予存储访问权限")
-                    }
-                }
-                prevId != null && currentVol == null -> {
-                    val cancelledUsbDl = downloader.cancelUsbDownloads()
-                    val wasUsbTarget = storageTarget.value == StorageTarget.USB
-                    if (wasUsbTarget) {
-                        usbStorageManager.setStorageTarget(StorageTarget.INTERNAL)
-                    }
-                    val unplugMsg = when {
-                        cancelledUsbDl > 0 && wasUsbTarget -> "外接 U 盘已拔出，已取消正在写入 U 盘的下载并自动切回「存本机」"
-                        wasUsbTarget -> "外接 U 盘已拔出，下载存储已自动切回「存本机」"
-                        else -> "外接 U 盘已拔出，已切换回本机曲库"
-                    }
-                    showToast(unplugMsg)
-                    if (currentSongEntity?.isUsbStorage == true) {
-                        player.stop()
-                        scoringEngine.stopSession()
-                        currentSongEntity = null
-                        _isFullScreenPlayer.value = false
-                        _playbackPositionMs.value = 0L
-                        _nowPlaying.update {
-                            it.copy(
-                                songId = "",
-                                title = "",
-                                artist = "",
-                                isPlaying = false,
-                                isLoading = false,
-                                durationMs = 0L,
-                                lyrics = emptyList()
-                            )
-                        }
-                    }
-                    // Drop unplugged USB songs from hidden shuffle preview
-                    if (shuffleBag.isNotEmpty()) {
-                        shuffleBag.removeAll { it.isUsbStorage }
-                        _shufflePreview.value = shuffleBag.take(5)
-                    }
-                }
-                currentVol == null -> {
-                    if (storageTarget.value == StorageTarget.USB) {
-                        usbStorageManager.setStorageTarget(StorageTarget.INTERNAL)
-                    }
-                    if (announce) {
-                        showToast("未检测到外接 U 盘，下载存储已保持为「存本机」")
-                    }
+            val currentVol = refreshUsbStorageInternal(announce = false, forceRescan = false)
+            if (currentVol != null) {
+                usbBurstScanJob?.cancel()
+                usbBurstScanJob = null
+                otgKeepAliveJob?.cancel()
+                otgKeepAliveJob = null
+                return@launch
+            }
+            if (usbStorageManager.supportsOplusOtgSwitch) {
+                val state = usbStorageManager.tryEnableOplusOtg(refreshTimerIfAlreadyOn = false)
+                if (state.isEnabled) {
+                    scheduleUsbRescanDelayed(announce = false)
+                    startOtgKeepAliveIfNeeded()
                 }
             }
         }
     }
 
-    fun scheduleUsbRescanDelayed(announce: Boolean = true) {
+    /**
+     * Called from MainActivity.onStop(). Immediately stops OTG keepalive & burst scans so background
+     * CPU/battery overhead is strictly zero, then pauses media playback.
+     */
+    fun onAppBackgrounded() {
+        isAppInForeground = false
+        usbBurstScanJob?.cancel()
+        usbBurstScanJob = null
+        otgKeepAliveJob?.cancel()
+        otgKeepAliveJob = null
+        pauseForBackground()
+    }
+
+    fun onReturnedFromOtgSettings() {
         viewModelScope.launch {
-            delay(1500)
-            refreshUsbStorage(announce = announce)
-            if (activeUsbVolume.value == null) {
-                delay(2500)
-                refreshUsbStorage(announce = announce)
+            val otg = withContext(Dispatchers.IO) { usbStorageManager.refreshOplusOtgState() }
+            val vol = refreshUsbStorageInternal(announce = true, forceRescan = true)
+            if (vol == null && otg.isEnabled) {
+                scheduleUsbRescanDelayed(announce = true)
+                startOtgKeepAliveIfNeeded()
+            }
+        }
+    }
+
+    fun requestEnableOtg(onOpenSettingsFallback: () -> Unit) {
+        viewModelScope.launch {
+            val state = usbStorageManager.tryEnableOplusOtg(refreshTimerIfAlreadyOn = false)
+            if (state.isEnabled) {
+                showToast("OTG 已开启，正在检测外接 U 盘...")
+                val vol = refreshUsbStorageInternal(announce = true, forceRescan = true)
+                if (vol == null) {
+                    scheduleUsbRescanDelayed(announce = true)
+                    startOtgKeepAliveIfNeeded()
+                }
+            } else {
+                showToast("请在系统设置中搜索并打开「OTG 连接」，返回后将自动识别 U 盘")
+                onOpenSettingsFallback()
+            }
+        }
+    }
+
+    fun onUsbVolumeMounted() {
+        usbBurstScanJob?.cancel()
+        usbBurstScanJob = null
+        otgKeepAliveJob?.cancel()
+        otgKeepAliveJob = null
+        refreshUsbStorage(announce = true, forceRescan = true)
+    }
+
+    fun onUsbVolumeUnmounted() {
+        viewModelScope.launch {
+            refreshUsbStorageInternal(announce = false, forceRescan = true)
+            if (isAppInForeground && activeUsbVolume.value == null && usbStorageManager.supportsOplusOtgSwitch) {
+                startOtgKeepAliveIfNeeded()
+            }
+        }
+    }
+
+    private fun startOtgKeepAliveIfNeeded() {
+        if (!isAppInForeground ||
+            !usbStorageManager.supportsOplusOtgSwitch ||
+            !usbStorageManager.canWriteSecureSettings() ||
+            activeUsbVolume.value != null
+        ) {
+            return
+        }
+        if (otgKeepAliveJob?.isActive == true) return
+        otgKeepAliveJob = viewModelScope.launch {
+            while (isActive && isAppInForeground && activeUsbVolume.value == null) {
+                // Passive coroutine sleep (0% CPU): refresh 2 minutes before ColorOS's 10-min auto-off
+                delay(8L * 60L * 1000L)
+                if (!isAppInForeground || activeUsbVolume.value != null) break
+                val state = usbStorageManager.tryEnableOplusOtg(refreshTimerIfAlreadyOn = true)
+                if (!state.isEnabled) break
+            }
+        }
+    }
+
+    fun refreshUsbStorage(announce: Boolean = false, forceRescan: Boolean = true) {
+        viewModelScope.launch {
+            refreshUsbStorageInternal(announce = announce, forceRescan = forceRescan)
+        }
+    }
+
+    private suspend fun refreshUsbStorageInternal(
+        announce: Boolean,
+        forceRescan: Boolean
+    ): UsbVolumeInfo? {
+        val (prevId, currentVol) = usbStorageManager.refreshAndScan(forceRescan = forceRescan)
+        val usbCount = usbStorageManager.usbSongs.value.size
+        val permOk = usbStorageManager.hasStoragePermission.value
+
+        when {
+            currentVol != null && (prevId == null || announce) -> {
+                if (permOk) {
+                    showToast("已加载 U 盘曲库（${currentVol.label}）：发现 $usbCount 首歌曲")
+                } else {
+                    showToast("检测到外接 U 盘，请前往「扫码/设置」授予存储访问权限")
+                }
+            }
+            prevId != null && currentVol == null -> {
+                val cancelledUsbDl = downloader.cancelUsbDownloads()
+                val wasUsbTarget = storageTarget.value == StorageTarget.USB
+                if (wasUsbTarget) {
+                    usbStorageManager.setStorageTarget(StorageTarget.INTERNAL)
+                }
+                val unplugMsg = when {
+                    cancelledUsbDl > 0 && wasUsbTarget -> "外接 U 盘已拔出，已取消正在写入 U 盘的下载并自动切回「存本机」"
+                    wasUsbTarget -> "外接 U 盘已拔出，下载存储已自动切回「存本机」"
+                    else -> "外接 U 盘已拔出，已切换回本机曲库"
+                }
+                showToast(unplugMsg)
+                if (currentSongEntity?.isUsbStorage == true) {
+                    player.stop()
+                    scoringEngine.stopSession()
+                    currentSongEntity = null
+                    _isFullScreenPlayer.value = false
+                    _playbackPositionMs.value = 0L
+                    _nowPlaying.update {
+                        it.copy(
+                            songId = "",
+                            title = "",
+                            artist = "",
+                            isPlaying = false,
+                            isLoading = false,
+                            durationMs = 0L,
+                            lyrics = emptyList()
+                        )
+                    }
+                }
+                // Drop unplugged USB songs from hidden shuffle preview
+                if (shuffleBag.isNotEmpty()) {
+                    shuffleBag.removeAll { it.isUsbStorage }
+                    _shufflePreview.value = shuffleBag.take(5)
+                }
+            }
+            currentVol == null -> {
+                if (storageTarget.value == StorageTarget.USB) {
+                    usbStorageManager.setStorageTarget(StorageTarget.INTERNAL)
+                }
+                if (announce) {
+                    showToast("未检测到外接 U 盘，下载存储已保持为「存本机」")
+                }
+            }
+        }
+        return currentVol
+    }
+
+    fun scheduleUsbRescanDelayed(announce: Boolean = true) {
+        usbBurstScanJob?.cancel()
+        usbBurstScanJob = viewModelScope.launch {
+            val intervals = longArrayOf(1200L, 2200L, 3000L)
+            for (waitMs in intervals) {
+                delay(waitMs)
+                if (!isAppInForeground) break
+                val vol = refreshUsbStorageInternal(announce = announce, forceRescan = true)
+                if (vol != null) {
+                    otgKeepAliveJob?.cancel()
+                    otgKeepAliveJob = null
+                    break
+                }
             }
         }
     }

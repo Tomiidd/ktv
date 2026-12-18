@@ -44,7 +44,8 @@ fun KtvMainScreen(
     vm: KtvViewModel,
     onImportLocalClick: () -> Unit,
     onRequestMicPermission: () -> Unit,
-    onRequestStoragePermission: () -> Unit
+    onRequestStoragePermission: () -> Unit,
+    onRequestEnableOtg: () -> Unit
 ) {
     val selectedTab by vm.selectedTab.collectAsState()
     val isFullScreen by vm.isFullScreenPlayer.collectAsState()
@@ -58,6 +59,7 @@ fun KtvMainScreen(
     val hasStoragePermission by vm.hasStoragePermission.collectAsState()
     val activeUsbVolume by vm.activeUsbVolume.collectAsState()
     val migrationState by vm.migrationState.collectAsState()
+    val oplusOtgState by vm.oplusOtgState.collectAsState()
     val biliAccount by vm.biliAccount.collectAsState()
     val biliQrSession by vm.biliQrSession.collectAsState()
     val biliQrStatus by vm.biliQrStatus.collectAsState()
@@ -351,6 +353,7 @@ fun KtvMainScreen(
                             activeUsbVolume = activeUsbVolume,
                             usbSongCount = usbSongs.size,
                             hasStoragePermission = hasStoragePermission,
+                            oplusOtgState = oplusOtgState,
                             focusRestoreSongId = lastPlayedSongId,
                             focusRestoreTick = localFocusRestoreTick,
                             onFocusRestoreFallback = { runCatching { localTabFocusRequester.requestFocus() } },
@@ -364,6 +367,7 @@ fun KtvMainScreen(
                             onDelete = vm::deleteLocalSong,
                             onImportLocalClick = onImportLocalClick,
                             onRequestStoragePermission = onRequestStoragePermission,
+                            onRequestEnableOtg = onRequestEnableOtg,
                             onGoToOnline = { vm.selectTab(KtvTab.ONLINE) }
                         )
                         KtvTab.ONLINE -> OnlineSearchPane(
@@ -406,6 +410,7 @@ fun KtvMainScreen(
                             storageTarget = storageTarget,
                             hasStoragePermission = hasStoragePermission,
                             activeUsbVolume = activeUsbVolume,
+                            oplusOtgState = oplusOtgState,
                             usbSongCount = usbSongs.size,
                             localSongCount = downloadedSongs.size,
                             migrationState = migrationState,
@@ -419,7 +424,8 @@ fun KtvMainScreen(
                             onRequestMicPermission = onRequestMicPermission,
                             onSelectStorageTarget = vm::setStorageTarget,
                             onRequestStoragePermission = onRequestStoragePermission,
-                            onRefreshUsb = { vm.refreshUsbStorage(announce = true) },
+                            onRequestEnableOtg = onRequestEnableOtg,
+                            onRefreshUsb = { vm.refreshUsbStorage(announce = true, forceRescan = true) },
                             onMigrateLocalToUsb = vm::migrateLocalSongsToUsb,
                             onStartBiliQrLogin = vm::startBiliQrLogin,
                             onCancelBiliQrLogin = vm::cancelBiliQrLogin,

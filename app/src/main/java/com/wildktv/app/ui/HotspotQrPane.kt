@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wildktv.app.data.MigrationState
+import com.wildktv.app.data.OplusOtgState
 import com.wildktv.app.data.ScoringMode
 import com.wildktv.app.data.StorageTarget
 import com.wildktv.app.data.UsbVolumeInfo
@@ -43,6 +44,7 @@ fun HotspotQrPane(
     storageTarget: StorageTarget,
     hasStoragePermission: Boolean,
     activeUsbVolume: UsbVolumeInfo?,
+    oplusOtgState: OplusOtgState = OplusOtgState(),
     usbSongCount: Int,
     localSongCount: Int,
     migrationState: MigrationState?,
@@ -56,6 +58,7 @@ fun HotspotQrPane(
     onRequestMicPermission: () -> Unit,
     onSelectStorageTarget: (StorageTarget) -> Unit,
     onRequestStoragePermission: () -> Unit,
+    onRequestEnableOtg: () -> Unit = {},
     onRefreshUsb: () -> Unit,
     onMigrateLocalToUsb: () -> Unit,
     onStartBiliQrLogin: () -> Unit,
@@ -223,6 +226,13 @@ fun HotspotQrPane(
                     Text("U 盘扩容曲库与存储设置", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (oplusOtgState.isSupported && activeUsbVolume == null) {
+                        if (!oplusOtgState.isEnabled) {
+                            SmallPillButton("开启OTG", KtvNeonCyan, onClick = onRequestEnableOtg)
+                        } else {
+                            Text("OTG已开", color = KtvGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     SmallPillButton("检测U盘", KtvSurfaceElevated, onClick = onRefreshUsb)
                     if (!hasStoragePermission) {
                         SmallPillButton("授予权限", KtvNeonPink, onClick = onRequestStoragePermission)
