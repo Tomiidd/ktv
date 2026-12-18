@@ -28,6 +28,10 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.avi.AviExtractor
 import com.wildktv.app.WildKtvApp
 import com.wildktv.app.audio.LiveScoringState
 import com.wildktv.app.audio.LyricLine
@@ -244,7 +248,28 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 )
             )
         val dataSourceFactory = DefaultDataSource.Factory(application, okHttpFactory)
-        mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val defaultExtractorsFactory = DefaultExtractorsFactory()
+        val safeExtractorsFactory = object : ExtractorsFactory {
+            override fun createExtractors(): Array<Extractor> =
+                prioritizeAviExtractor(defaultExtractorsFactory.createExtractors())
+
+            override fun createExtractors(
+                uri: Uri,
+                responseHeaders: MutableMap<String, MutableList<String>>
+            ): Array<Extractor> =
+                prioritizeAviExtractor(defaultExtractorsFactory.createExtractors(uri, responseHeaders))
+
+            private fun prioritizeAviExtractor(extractors: Array<Extractor>): Array<Extractor> {
+                // AviExtractor only matches the strict 12-byte "RIFF....AVI " signature (zero false positives).
+                // Placing it ahead of Mp3Extractor ensures KTV USB AVI files bulk-renamed to .mp4
+                // are properly demuxed with video+audio instead of being hijacked by Mp3Extractor.
+                val avi = extractors.filterIsInstance<AviExtractor>()
+                if (avi.isEmpty()) return extractors
+                val others = extractors.filterNot { it is AviExtractor }
+                return (avi + others).toTypedArray()
+            }
+        }
+        mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, safeExtractorsFactory)
 
         val renderersFactory = object : DefaultRenderersFactory(application) {
             override fun buildAudioSink(
@@ -258,7 +283,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()
             }
-        }
+        }.setEnableDecoderFallback(true)
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
