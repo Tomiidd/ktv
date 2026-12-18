@@ -24,6 +24,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * Pure-Kotlin portable KTV library helper for reading/writing <stem>.meta.json,
@@ -33,9 +34,44 @@ import java.io.FileOutputStream
 object PortableLibraryHelper {
     const val USB_LIBRARY_FOLDER = "WildKTV"
     private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v", "ts", "flv", "avi")
+    private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "flac", "wav", "ogg", "aac", "opus")
+    private val PLAYABLE_MEDIA_EXTENSIONS = VIDEO_EXTENSIONS + AUDIO_EXTENSIONS
+    private val EXCLUDED_USB_DIRS = setOf(
+        "system volume information",
+        "\$recycle.bin",
+        "recycler",
+        "lost.dir",
+        "found.000",
+        "android",
+        "node_modules",
+        "__pycache__",
+        "venv",
+        "build",
+        "dist"
+    )
+    private const val MAX_USB_MEDIA_COUNT = 2500
     private val SAFE_KEY_REGEX = Regex("[^a-zA-Z0-9_-]")
     private val DEDUP_STRIP_REGEX = Regex("[\\s\\p{Punct}【】（）《》「」·—_-]+")
     private val BVID_REGEX = Regex("BV[0-9A-Za-z]{10}")
+
+    fun isAudioFile(pathOrName: String?): Boolean {
+        if (pathOrName.isNullOrBlank()) return false
+        val dot = pathOrName.lastIndexOf('.')
+        if (dot < 0 || dot >= pathOrName.length - 1) return false
+        return pathOrName.substring(dot + 1).lowercase() in AUDIO_EXTENSIONS
+    }
+
+    fun stableMediaId(relativePath: String): String {
+        val norm = relativePath.replace('\\', '/').trimStart('/').lowercase()
+        val digest = MessageDigest.getInstance("SHA-256").digest(norm.toByteArray(Charsets.UTF_8))
+        val hex = StringBuilder(12)
+        for (i in 0 until 6) {
+            val b = digest[i].toInt() and 0xFF
+            hex.append(Character.forDigit(b ushr 4, 16))
+            hex.append(Character.forDigit(b and 0x0F, 16))
+        }
+        return "usb_m_$hex"
+    }
 
     fun safeKeyForId(id: String): String {
         return id.replace(SAFE_KEY_REGEX, "_")
@@ -90,16 +126,84 @@ object PortableLibraryHelper {
     }
 
     /**
-     * Scans ONLY the given WildKTV/ directory (up to maxDepth = 3) for video files,
+     * Scans ONLY the given library directory (e.g. WildKTV/, up to maxDepth = 3) for playable media files,
      * reconstructing complete SongEntity metadata from sibling .meta.json, _backing.wav, .lrc, and .jpg.
      */
     fun scanLibraryDir(libraryDir: File, maxDepth: Int = 3): List<SongEntity> {
         if (!libraryDir.exists() || !libraryDir.isDirectory) return emptyList()
         val results = mutableListOf<SongEntity>()
         val seenIds = HashSet<String>()
+        val seenPaths = HashSet<String>()
+        walkMediaDir(
+            baseRoot = libraryDir,
+            startDir = libraryDir,
+            maxDepth = maxDepth,
+            minFileBytes = 1024L,
+            skipDirNames = EXCLUDED_USB_DIRS,
+            results = results,
+            seenIds = seenIds,
+            seenPaths = seenPaths
+        )
+        return results.sortedByDescending { it.addedAt }
+    }
+
+    /**
+     * Scans an entire external USB volume:
+     * 1. Scans WildKTV/ first so app-downloaded songs retain full .meta.json, backing tracks, lyrics & covers.
+     * 2. Walks the rest of the USB drive (excluding system/junk directories like $RECYCLE.BIN, Android, etc.)
+     *    to surface all playable MP4/MP3/MKV/FLAC/M4A/WAV/... media files into the Offline Library.
+     */
+    fun scanUsbVolume(usbRoot: File, maxDepth: Int = 5): List<SongEntity> {
+        if (!usbRoot.exists() || !usbRoot.isDirectory) return emptyList()
+        val results = mutableListOf<SongEntity>()
+        val seenIds = HashSet<String>()
+        val seenPaths = HashSet<String>()
+
+        // Phase 1: App-managed WildKTV/ directory takes priority
+        val wildDir = File(usbRoot, USB_LIBRARY_FOLDER)
+        if (wildDir.exists() && wildDir.isDirectory) {
+            walkMediaDir(
+                baseRoot = usbRoot,
+                startDir = wildDir,
+                maxDepth = 3,
+                minFileBytes = 1024L,
+                skipDirNames = EXCLUDED_USB_DIRS,
+                results = results,
+                seenIds = seenIds,
+                seenPaths = seenPaths
+            )
+        }
+
+        // Phase 2: All other user folders on the USB drive (skipping WildKTV/ and OS/dev junk folders)
+        val phase2Skip = EXCLUDED_USB_DIRS + USB_LIBRARY_FOLDER.lowercase()
+        walkMediaDir(
+            baseRoot = usbRoot,
+            startDir = usbRoot,
+            maxDepth = maxDepth,
+            minFileBytes = 16L * 1024L,
+            skipDirNames = phase2Skip,
+            results = results,
+            seenIds = seenIds,
+            seenPaths = seenPaths
+        )
+
+        return results.sortedByDescending { it.addedAt }
+    }
+
+    private fun walkMediaDir(
+        baseRoot: File,
+        startDir: File,
+        maxDepth: Int,
+        minFileBytes: Long,
+        skipDirNames: Set<String>,
+        results: MutableList<SongEntity>,
+        seenIds: HashSet<String>,
+        seenPaths: HashSet<String>
+    ) {
+        val basePrefix = baseRoot.absolutePath.trimEnd(File.separatorChar) + File.separatorChar
 
         fun walk(dir: File, depth: Int) {
-            if (depth > maxDepth) return
+            if (depth > maxDepth || results.size >= MAX_USB_MEDIA_COUNT) return
             val children = dir.listFiles() ?: return
             // Index all files in this directory once so sidecar lookups (.meta.json/_backing.wav/.lrc/.jpg)
             // are O(1) in-memory instead of issuing 8+ extra USB stat() syscalls per song!
@@ -110,16 +214,31 @@ object PortableLibraryHelper {
                 }
             }
             for (file in children) {
-                if (file.name.startsWith(".")) continue
+                if (results.size >= MAX_USB_MEDIA_COUNT) return
+                val name = file.name
+                if (name.startsWith(".")) continue
                 if (file.isDirectory) {
-                    if (file.name.equals("System Volume Information", ignoreCase = true)) continue
+                    if (name.lowercase() in skipDirNames) continue
                     walk(file, depth + 1)
-                } else if (file.isFile && file.length() > 1024L) {
+                } else if (file.isFile) {
+                    val lowerName = name.lowercase()
+                    if (lowerName.endsWith(".part") ||
+                        lowerName.endsWith("_backing.wav") ||
+                        lowerName.endsWith(".backing.wav")
+                    ) continue
                     val ext = file.extension.lowercase()
-                    if (ext !in VIDEO_EXTENSIONS) continue
-                    if (file.name.endsWith(".part", ignoreCase = true)) continue
+                    if (ext !in PLAYABLE_MEDIA_EXTENSIONS) continue
+                    val size = file.length()
+                    if (size < minFileBytes) continue
+                    val absPath = file.absolutePath
+                    if (!seenPaths.add(absPath)) continue
 
-                    val entity = parseVideoFileToSong(file, siblingMap)
+                    val relPath = if (absPath.startsWith(basePrefix)) {
+                        absPath.substring(basePrefix.length)
+                    } else {
+                        name
+                    }
+                    val entity = parseMediaFileToSong(file, relPath, baseRoot, siblingMap)
                     if (entity != null && seenIds.add(entity.id)) {
                         results.add(entity)
                     }
@@ -127,12 +246,17 @@ object PortableLibraryHelper {
             }
         }
 
-        walk(libraryDir, 0)
-        return results.sortedByDescending { it.addedAt }
+        walk(startDir, 0)
     }
 
-    private fun parseVideoFileToSong(videoFile: File, siblingMap: Map<String, File>): SongEntity? {
-        val stem = videoFile.nameWithoutExtension
+    private fun parseMediaFileToSong(
+        mediaFile: File,
+        relativePath: String,
+        baseRoot: File,
+        siblingMap: Map<String, File>
+    ): SongEntity? {
+        val stem = mediaFile.nameWithoutExtension
+        val isAudioOnly = mediaFile.extension.lowercase() in AUDIO_EXTENSIONS
 
         val metaFile = siblingMap["$stem.meta.json"]
         val metaJson = if (metaFile != null && metaFile.length() in 2..65536) {
@@ -157,7 +281,7 @@ object PortableLibraryHelper {
         val addedAt: Long
 
         if (metaJson != null) {
-            id = metaJson.optString("id").ifBlank { "usb_${safeKeyForId(stem)}" }
+            id = metaJson.optString("id").ifBlank { stableMediaId(relativePath) }
             title = metaJson.optString("title").ifBlank { stem }
             artist = metaJson.optString("artist").ifBlank { "U盘曲库" }
             durationSec = metaJson.optInt("durationSec", 0)
@@ -165,27 +289,36 @@ object PortableLibraryHelper {
             sourceBvid = metaJson.optString("sourceBvid", "").takeIf { it.isNotBlank() }
             isKtvTrack = metaJson.optBoolean("isKtvTrack", true)
             lyricsOffsetMs = metaJson.optLong("lyricsOffsetMs", 0L)
-            addedAt = metaJson.optLong("addedAt", videoFile.lastModified())
+            addedAt = metaJson.optLong("addedAt", mediaFile.lastModified())
         } else {
-            // Manually copied video placed into WildKTV/ (e.g. "周杰伦 - 晴天.mp4")
+            // Standard user audio/video file anywhere on USB (e.g. "周杰伦 - 晴天.mp3" or "/经典老歌/海阔天空.mp4")
             val parts = stem.split(" - ", "-", "—", "_").map { it.trim() }.filter { it.isNotEmpty() }
             if (parts.size >= 2) {
                 artist = parts[0]
                 title = parts.drop(1).joinToString(" - ")
             } else {
-                artist = "U盘曲库"
+                val parent = mediaFile.parentFile
+                val folderLabel = if (parent != null &&
+                    parent.absolutePath != baseRoot.absolutePath &&
+                    !parent.name.equals(USB_LIBRARY_FOLDER, ignoreCase = true)
+                ) {
+                    "U盘 · ${parent.name}"
+                } else {
+                    if (isAudioOnly) "U盘音频" else "U盘视频"
+                }
+                artist = folderLabel
                 title = stem
             }
-            id = "usb_${safeKeyForId(stem)}"
+            id = stableMediaId(relativePath)
             durationSec = 0
             coverUrl = ""
             sourceBvid = BVID_REGEX.find(stem)?.value
-            isKtvTrack = true
+            isKtvTrack = !isAudioOnly
             lyricsOffsetMs = 0L
-            addedAt = videoFile.lastModified()
+            addedAt = mediaFile.lastModified()
         }
 
-        val totalSize = videoFile.length() + (backingFile?.length() ?: 0L)
+        val totalSize = mediaFile.length() + (backingFile?.length() ?: 0L)
         return SongEntity(
             id = id,
             title = title,
@@ -193,7 +326,7 @@ object PortableLibraryHelper {
             pinyinInitials = PinyinHelper.toInitials("$title $artist"),
             durationSec = durationSec,
             coverUrl = coverUrl,
-            localVideoPath = videoFile.absolutePath,
+            localVideoPath = mediaFile.absolutePath,
             localBackingPath = backingFile?.absolutePath,
             localCoverPath = coverFile?.absolutePath,
             localLyricsPath = lyricsFile?.absolutePath,
@@ -454,7 +587,7 @@ class UsbStorageManager(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val scanMutex = Mutex()
     private var lastScannedPermGranted: Boolean? = null
-    private var lastScannedFingerprint: List<Triple<String, Boolean, Long>>? = null
+    private var lastScannedFingerprint: List<Triple<String, Long, Long>>? = null
 
     val supportsOplusOtgSwitch: Boolean by lazy {
         runCatching {
@@ -623,9 +756,13 @@ class UsbStorageManager(private val context: Context) {
 
                 if (primaryUsb != null && permGranted) {
                     val fingerprint = volumes.map { vol ->
+                        val rootDir = File(vol.rootPath)
                         val libDir = File(vol.libraryPath)
-                        val exists = libDir.exists() && libDir.isDirectory
-                        Triple(vol.id, exists, if (exists) libDir.lastModified() else 0L)
+                        Triple(
+                            vol.id,
+                            if (rootDir.exists()) rootDir.lastModified() else 0L,
+                            if (libDir.exists()) libDir.lastModified() else 0L
+                        )
                     }
                     val canSkipWalk = !forceRescan &&
                         lastScannedPermGranted == true &&
@@ -635,9 +772,9 @@ class UsbStorageManager(private val context: Context) {
                         val allScanned = mutableListOf<SongEntity>()
                         val seenIds = HashSet<String>()
                         for (vol in volumes) {
-                            val libDir = File(vol.libraryPath)
-                            if (libDir.exists() && libDir.isDirectory) {
-                                val found = PortableLibraryHelper.scanLibraryDir(libDir)
+                            val rootDir = File(vol.rootPath)
+                            if (rootDir.exists() && rootDir.isDirectory) {
+                                val found = PortableLibraryHelper.scanUsbVolume(rootDir)
                                 for (song in found) {
                                     if (seenIds.add(song.id)) allScanned.add(song)
                                 }
@@ -646,7 +783,7 @@ class UsbStorageManager(private val context: Context) {
                         _usbSongs.value = allScanned.sortedByDescending { it.addedAt }
                         lastScannedPermGranted = true
                         lastScannedFingerprint = fingerprint
-                        Log.i(TAG, "Scanned USB WildKTV/: ${allScanned.size} songs across ${volumes.size} USB volume(s)")
+                        Log.i(TAG, "Scanned USB volume(s): ${allScanned.size} playable songs across ${volumes.size} USB volume(s)")
                     }
                 } else {
                     if (_usbSongs.value.isNotEmpty()) {

@@ -237,6 +237,69 @@ fun PlayerOverlayScreen(
             modifier = Modifier.fillMaxSize()
         )
 
+        // 1.5. Sleek KTV audio stage backdrop for pure audio files (MP3/FLAC/M4A/WAV)
+        if (nowPlaying.isAudioOnly) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color(0xFF2E145E), Color(0xFF120C28), Color(0xFF070712))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 40.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(listOf(KtvNeonPink, KtvViolet, KtvNeonCyan))
+                            )
+                            .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(48.dp)
+                        )
+                    }
+                    Text(
+                        text = nowPlaying.title.ifBlank { "纯音频播放" },
+                        color = Color.White,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (nowPlaying.artist.isNotBlank()) {
+                        Text(
+                            text = nowPlaying.artist,
+                            color = KtvNeonCyan,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (!nowPlaying.showLyricsOverlay) {
+                        Text(
+                            text = "纯音频播放中 · 可在底部控制栏开启同步歌词",
+                            color = KtvTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
         // Subtle top & bottom gradient scrims for readability
         Box(
             modifier = Modifier
@@ -307,12 +370,26 @@ fun PlayerOverlayScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (nowPlaying.isOfflineFile) KtvGreen.copy(alpha = 0.25f) else KtvNeonCyan.copy(alpha = 0.25f))
+                                .background(
+                                    when {
+                                        nowPlaying.isAudioOnly -> KtvGold.copy(alpha = 0.25f)
+                                        nowPlaying.isOfflineFile -> KtvGreen.copy(alpha = 0.25f)
+                                        else -> KtvNeonCyan.copy(alpha = 0.25f)
+                                    }
+                                )
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                if (nowPlaying.isOfflineFile) "离线MV" else "在线流",
-                                color = if (nowPlaying.isOfflineFile) KtvGreen else KtvNeonCyan,
+                                when {
+                                    nowPlaying.isAudioOnly -> "离线音频"
+                                    nowPlaying.isOfflineFile -> "离线MV"
+                                    else -> "在线流"
+                                },
+                                color = when {
+                                    nowPlaying.isAudioOnly -> KtvGold
+                                    nowPlaying.isOfflineFile -> KtvGreen
+                                    else -> KtvNeonCyan
+                                },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )

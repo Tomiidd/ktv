@@ -84,6 +84,7 @@ data class NowPlayingUi(
     val title: String = "",
     val artist: String = "",
     val isOfflineFile: Boolean = false,
+    val isAudioOnly: Boolean = false,
     val hasAiBacking: Boolean = false,
     val isPlaying: Boolean = false,
     val isLoading: Boolean = false,
@@ -1116,6 +1117,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             lf to bf
         }
         val isOffline = localFile != null
+        val isAudioOnly = isOffline && PortableLibraryHelper.isAudioFile(localFile?.name)
         val hasAiBacking = isOffline && backingFile != null
 
         // Default to ORIGINAL vocal and lyrics overlay OFF when entering playback
@@ -1128,6 +1130,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
             title = latestSong.title,
             artist = latestSong.artist,
             isOfflineFile = isOffline,
+            isAudioOnly = isAudioOnly,
             hasAiBacking = hasAiBacking,
             isPlaying = false,
             isLoading = true,

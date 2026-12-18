@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.wildktv.app.data.AiSeparationState
 import com.wildktv.app.data.OplusOtgState
+import com.wildktv.app.data.PortableLibraryHelper
 import com.wildktv.app.data.SongEntity
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
@@ -497,6 +498,12 @@ private fun LocalSongCard(
         song.localCoverPath?.takeIf { it.isNotBlank() }?.let { File(it) }
             ?: song.coverUrl.takeIf { it.isNotBlank() }
     }
+    val isAudioOnly = remember(song.localVideoPath) {
+        PortableLibraryHelper.isAudioFile(song.localVideoPath)
+    }
+    val extLabel = remember(song.localVideoPath) {
+        song.localVideoPath?.substringAfterLast('.', "")?.uppercase()?.takeIf { it.length in 2..4 }
+    }
     var hasChildFocus by remember { mutableStateOf(false) }
 
     Row(
@@ -518,7 +525,11 @@ private fun LocalSongCard(
                 .size(width = 78.dp, height = 54.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(
-                    Brush.linearGradient(listOf(Color(0xFF2B1454), Color(0xFF102A43)))
+                    if (isAudioOnly) {
+                        Brush.linearGradient(listOf(Color(0xFF4C1D95), Color(0xFF831843)))
+                    } else {
+                        Brush.linearGradient(listOf(Color(0xFF2B1454), Color(0xFF102A43)))
+                    }
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -530,7 +541,11 @@ private fun LocalSongCard(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Icon(Icons.Default.MusicVideo, contentDescription = null, tint = KtvNeonCyan)
+                Icon(
+                    if (isAudioOnly) Icons.Default.MusicNote else Icons.Default.MusicVideo,
+                    contentDescription = null,
+                    tint = if (isAudioOnly) KtvGold else KtvNeonCyan
+                )
             }
             Box(
                 modifier = Modifier
@@ -563,9 +578,10 @@ private fun LocalSongCard(
             )
             Spacer(Modifier.height(2.dp))
             val mb = song.fileSizeBytes / (1024f * 1024f)
+            val fmtTag = if (isAudioOnly && extLabel != null) " · $extLabel" else ""
             val lrcTag = if (!song.localLyricsPath.isNullOrBlank()) " · 含歌词" else ""
             Text(
-                "${song.artist} · ${String.format("%.1fMB", mb)}$lrcTag",
+                "${song.artist}$fmtTag · ${String.format("%.1fMB", mb)}$lrcTag",
                 color = KtvTextSecondary,
                 fontSize = 11.sp,
                 maxLines = 1,

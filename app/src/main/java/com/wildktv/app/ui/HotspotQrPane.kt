@@ -262,13 +262,13 @@ fun HotspotQrPane(
                     val freeGb = activeUsbVolume.freeBytes / (1024.0 * 1024.0 * 1024.0)
                     val totalGb = activeUsbVolume.totalBytes / (1024.0 * 1024.0 * 1024.0)
                     Text(
-                        "已连接：${activeUsbVolume.label}（扫描 WildKTV/ 共 $usbSongCount 首）",
+                        "已连接：${activeUsbVolume.label}（U 盘全盘可播曲目共 $usbSongCount 首）",
                         color = KtvNeonCyan,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        String.format("目录：%s · 剩余 %.1f GB / 共 %.1f GB", activeUsbVolume.libraryPath, freeGb, totalGb),
+                        String.format("下载目录：%s · 剩余 %.1f GB / 共 %.1f GB", activeUsbVolume.libraryPath, freeGb, totalGb),
                         color = KtvTextSecondary,
                         fontSize = 11.sp
                     )
@@ -280,7 +280,7 @@ fun HotspotQrPane(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "插上 U 盘（推荐 exFAT/FAT32）后会自动扫描根目录 WildKTV/ 里的歌曲，拔下自动隐藏，家人使用零门槛。",
+                        "插上 U 盘（推荐 exFAT/FAT32）后会自动扫描 WildKTV/ 及全盘 MP4/MP3 等可播放音视频，拔下自动隐藏，家人使用零门槛。",
                         color = KtvTextSecondary,
                         fontSize = 11.sp,
                         lineHeight = 15.sp

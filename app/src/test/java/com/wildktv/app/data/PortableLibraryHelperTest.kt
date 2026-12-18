@@ -159,4 +159,66 @@ class PortableLibraryHelperTest {
         val qt = merged.first { it.title == "晴天" }
         assertTrue(qt.isUsbStorage)
     }
+
+    @Test
+    fun scanUsbVolume_scansFullUsbMp3Mp4SkipsJunkAndAvoidsChineseIdCollisions() {
+        val root = Files.createTempDirectory("wildktv_full_usb").toFile()
+        try {
+            val payload = ByteArray(24 * 1024) { 7 }
+
+            // 1. WildKTV app-managed song + its _backing.wav sidecar (backing wav must NOT become a separate song)
+            val wildDir = File(root, "WildKTV").apply { mkdirs() }
+            File(wildDir, "bili_BV1TEST00001.mp4").writeBytes(payload)
+            File(wildDir, "bili_BV1TEST00001_backing.wav").writeBytes(payload)
+            PortableLibraryHelper.writeMetaJson(
+                wildDir,
+                "bili_BV1TEST00001",
+                SongEntity(
+                    id = "bili_BV1TEST00001",
+                    title = "成都",
+                    artist = "赵雷",
+                    pinyinInitials = "CDZL",
+                    durationSec = 300,
+                    sourceBvid = "BV1TEST00001",
+                    isDownloaded = true
+                )
+            )
+
+            // 2. Non-WildKTV Chinese files of the EXACT same character length (regression test for ID collisions)
+            val moviesDir = File(root, "广场舞视频").apply { mkdirs() }
+            File(moviesDir, "海阔天空.mp4").writeBytes(payload)
+            File(moviesDir, "青花瓷呢.mp4").writeBytes(payload)
+
+            // 3. MP3 & FLAC audio files in nested folders (including identical filename in two folders)
+            val musicA = File(root, "Music/周杰伦").apply { mkdirs() }
+            val musicB = File(root, "Music/林俊杰").apply { mkdirs() }
+            File(musicA, "01.mp3").writeBytes(payload)
+            File(musicA, "01.lrc").writeText("[00:01.00]歌词\n")
+            File(musicB, "01.mp3").writeBytes(payload)
+            File(root, "邓丽君 - 甜蜜蜜.flac").writeBytes(payload)
+
+            // 4. Junk / system / hidden / tiny files that MUST be skipped
+            File(root, "\$RECYCLE.BIN").apply { mkdirs() }.let { File(it, "deleted.mp4").writeBytes(payload) }
+            File(root, "Android/data/com.example").apply { mkdirs() }.let { File(it, "cache.mp3").writeBytes(payload) }
+            File(root, ".trash-storage").apply { mkdirs() }.let { File(it, "trashed.mp4").writeBytes(payload) }
+            File(root, "._macos_fork.mp3").writeBytes(payload)
+            File(root, "tiny_click.mp3").writeBytes(ByteArray(1024) { 1 })
+
+            val scanned = PortableLibraryHelper.scanUsbVolume(root)
+            // Expect: 成都 (WildKTV) + 海阔天空.mp4 + 青花瓷呢.mp4 + Music/周杰伦/01.mp3 + Music/林俊杰/01.mp3 + 甜蜜蜜.flac = 6
+            assertEquals(6, scanned.size)
+            assertEquals(6, scanned.map { it.id }.toSet().size)
+
+            assertTrue(scanned.any { it.id == "bili_BV1TEST00001" && it.title == "成都" && it.localBackingPath != null })
+            assertTrue(scanned.any { it.title == "海阔天空" && it.artist == "U盘 · 广场舞视频" })
+            assertTrue(scanned.any { it.title == "青花瓷呢" && it.artist == "U盘 · 广场舞视频" })
+            assertTrue(scanned.any { it.title == "甜蜜蜜" && it.artist == "邓丽君" && PortableLibraryHelper.isAudioFile(it.localVideoPath) })
+            assertTrue(scanned.any { it.title == "01" && it.artist == "U盘 · 周杰伦" && it.localLyricsPath != null })
+            assertTrue(scanned.any { it.title == "01" && it.artist == "U盘 · 林俊杰" })
+            assertFalse(scanned.any { it.title.contains("backing", ignoreCase = true) })
+            assertFalse(scanned.any { it.title == "deleted" || it.title == "cache" || it.title == "trashed" || it.title == "tiny_click" })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
