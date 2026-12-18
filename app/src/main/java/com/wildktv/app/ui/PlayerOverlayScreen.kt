@@ -965,13 +965,13 @@ private fun KtvControlChip(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(highlight)
             .tvFocusable(
                 shape = RoundedCornerShape(12.dp),
                 onFocused = onFocused,
                 onClick = onClick
             )
+            .clip(RoundedCornerShape(12.dp))
+            .background(highlight)
             .padding(horizontal = 11.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1072,19 +1072,25 @@ private fun ScoreCelebrationModal(
 
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onReplay,
-                        colors = ButtonDefaults.buttonColors(containerColor = KtvSurfaceElevated),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusable(shape = RoundedCornerShape(12.dp), onClick = onReplay)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(KtvSurfaceElevated)
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text("再唱一遍", color = Color.White, fontWeight = FontWeight.Bold)
                     }
-                    Button(
-                        onClick = onNext,
-                        colors = ButtonDefaults.buttonColors(containerColor = KtvNeonPink),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .tvFocusable(shape = RoundedCornerShape(12.dp), onClick = onNext)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(KtvNeonPink)
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text("下一首", color = Color.White, fontWeight = FontWeight.Bold)
                     }

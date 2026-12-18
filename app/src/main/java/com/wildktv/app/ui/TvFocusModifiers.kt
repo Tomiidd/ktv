@@ -34,11 +34,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -46,30 +50,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.wildktv.app.ui.theme.KtvGold
 import com.wildktv.app.ui.theme.KtvSurface
 import com.wildktv.app.ui.theme.KtvTextSecondary
 import kotlinx.coroutines.delay
 
+/** High-luminance electric yellow for unmistakable living-room TV remote focus visibility. */
+val TvFocusHighlightColor = Color(0xFFFFEA00)
+
 /**
- * Adds unmistakable TV remote D-pad focus highlight (bright 3dp gold ring + subtle zoom)
- * while preserving normal touch clicks on phones/tablets.
+ * Adds unmistakable TV remote D-pad focus highlight (electric yellow outer border + crisp white
+ * inner rim + luminance lift + smooth pop-out zoom) while preserving normal touch clicks on phones.
  */
 fun Modifier.tvFocusable(
     shape: Shape = RoundedCornerShape(10.dp),
-    focusBorderColor: Color = KtvGold,
-    focusBorderWidth: Dp = 3.dp,
-    focusedScale: Float = 1.06f,
+    focusBorderColor: Color = TvFocusHighlightColor,
+    focusBorderWidth: Dp = 3.5.dp,
+    focusedScale: Float = 1.09f,
     enabled: Boolean = true,
     onFocused: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
+    val active = isFocused && enabled
     val scaleState = animateFloatAsState(
-        targetValue = if (isFocused && enabled) focusedScale else 1f,
+        targetValue = if (active) focusedScale else 1f,
         label = "tvFocusScale"
     )
     this
+        .zIndex(if (active) 2f else 0f)
         .graphicsLayer {
             val s = scaleState.value
             scaleX = s
@@ -79,18 +89,28 @@ fun Modifier.tvFocusable(
             isFocused = state.isFocused
             if (state.isFocused) onFocused?.invoke()
         }
-        .then(
-            if (isFocused && enabled) {
-                Modifier.border(focusBorderWidth, focusBorderColor, shape)
-            } else {
-                Modifier
+        .drawWithContent {
+            drawContent()
+            if (active) {
+                val outerPx = focusBorderWidth.toPx()
+                val innerPx = 1.5.dp.toPx()
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(outline, color = Color.White.copy(alpha = 0.22f))
+                drawOutline(outline, color = focusBorderColor, style = Stroke(width = outerPx))
+                val insetPx = (outerPx * 0.7f).coerceAtMost(minOf(size.width, size.height) * 0.25f)
+                if (insetPx > 0f && size.width > insetPx * 2f && size.height > insetPx * 2f) {
+                    inset(insetPx) {
+                        val innerOutline = shape.createOutline(size, layoutDirection, this)
+                        drawOutline(innerOutline, color = Color.White.copy(alpha = 0.95f), style = Stroke(width = innerPx))
+                    }
+                }
             }
-        )
+        }
         .clickable(enabled = enabled, onClick = onClick)
 }
 
 /**
- * IconButton with unmistakable circular gold TV focus highlight.
+ * IconButton with unmistakable circular electric-yellow + white TV focus highlight.
  */
 @Composable
 fun TvFocusIconButton(
@@ -102,11 +122,12 @@ fun TvFocusIconButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
-        targetValue = if (isFocused) 1.12f else 1f,
+        targetValue = if (isFocused) 1.18f else 1f,
         label = "tvIconScale"
     )
     Box(
         modifier = modifier
+            .zIndex(if (isFocused) 2f else 0f)
             .size(size)
             .graphicsLayer {
                 val s = scaleState.value
@@ -114,8 +135,23 @@ fun TvFocusIconButton(
                 scaleY = s
             }
             .clip(CircleShape)
-            .background(if (isFocused) KtvGold.copy(alpha = 0.22f) else Color.Transparent)
-            .then(if (isFocused) Modifier.border(2.5.dp, KtvGold, CircleShape) else Modifier)
+            .background(if (isFocused) TvFocusHighlightColor.copy(alpha = 0.34f) else Color.Transparent)
+            .drawWithContent {
+                drawContent()
+                if (isFocused) {
+                    val outerPx = 3.dp.toPx()
+                    val innerPx = 1.5.dp.toPx()
+                    val outline = CircleShape.createOutline(this.size, layoutDirection, this)
+                    drawOutline(outline, color = TvFocusHighlightColor, style = Stroke(width = outerPx))
+                    val insetPx = outerPx * 0.7f
+                    if (this.size.width > insetPx * 2f && this.size.height > insetPx * 2f) {
+                        inset(insetPx) {
+                            val inner = CircleShape.createOutline(this.size, layoutDirection, this)
+                            drawOutline(inner, color = Color.White.copy(alpha = 0.95f), style = Stroke(width = innerPx))
+                        }
+                    }
+                }
+            }
             .onFocusChanged { state ->
                 isFocused = state.isFocused
                 if (state.isFocused) onFocused?.invoke()

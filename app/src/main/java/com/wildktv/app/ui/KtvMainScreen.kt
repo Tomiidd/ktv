@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,12 +96,26 @@ fun KtvMainScreen(
     val showFullScreenOverlay = isFullScreen && nowPlaying.songId.isNotBlank()
     val localTabFocusRequester = remember { FocusRequester() }
     var wasFullScreen by remember { mutableStateOf(false) }
+    var lastPlayedSongId by remember { mutableStateOf<String?>(null) }
+    var localFocusRestoreTick by remember { mutableIntStateOf(0) }
 
-    // Whenever exiting fullscreen player (e.g. Back key OR Skip on last song), restore TV focus cleanly
+    // Remember whichever song is playing so exiting fullscreen returns focus right to its card
+    LaunchedEffect(nowPlaying.songId) {
+        if (nowPlaying.songId.isNotBlank()) {
+            lastPlayedSongId = nowPlaying.songId
+        }
+    }
+
+    // Whenever exiting fullscreen player (song ended, Back key, or Skip on last song), restore TV focus
+    // directly to that song's "立即唱" button in LocalLibraryPane (falling back to the Local tab if unavailable)
     LaunchedEffect(showFullScreenOverlay) {
         if (wasFullScreen && !showFullScreenOverlay) {
-            kotlinx.coroutines.delay(60)
-            runCatching { localTabFocusRequester.requestFocus() }
+            if (selectedTab == KtvTab.LOCAL && !lastPlayedSongId.isNullOrBlank()) {
+                localFocusRestoreTick++
+            } else {
+                kotlinx.coroutines.delay(60)
+                runCatching { localTabFocusRequester.requestFocus() }
+            }
         }
         wasFullScreen = showFullScreenOverlay
     }
@@ -336,8 +351,14 @@ fun KtvMainScreen(
                             activeUsbVolume = activeUsbVolume,
                             usbSongCount = usbSongs.size,
                             hasStoragePermission = hasStoragePermission,
+                            focusRestoreSongId = lastPlayedSongId,
+                            focusRestoreTick = localFocusRestoreTick,
+                            onFocusRestoreFallback = { runCatching { localTabFocusRequester.requestFocus() } },
                             onFilterChange = vm::setLocalFilter,
-                            onPlayNow = vm::playLocalSongNow,
+                            onPlayNow = { song ->
+                                lastPlayedSongId = song.id
+                                vm.playLocalSongNow(song)
+                            },
                             onEnqueue = { vm.enqueueSong(it) },
                             onAiSeparate = vm::triggerAiSeparation,
                             onDelete = vm::deleteLocalSong,
@@ -478,16 +499,16 @@ private fun RailTabItem(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .tvFocusable(
+                shape = RoundedCornerShape(12.dp),
+                onClick = onClick
+            )
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) KtvNeonPink.copy(alpha = 0.22f) else Color.Transparent)
             .border(
                 1.dp,
                 if (selected) KtvNeonPink.copy(alpha = 0.8f) else Color.Transparent,
                 RoundedCornerShape(12.dp)
-            )
-            .tvFocusable(
-                shape = RoundedCornerShape(12.dp),
-                onClick = onClick
             )
             .padding(vertical = 5.dp),
         contentAlignment = Alignment.Center

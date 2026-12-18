@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -44,6 +46,9 @@ fun LocalLibraryPane(
     activeUsbVolume: UsbVolumeInfo?,
     usbSongCount: Int,
     hasStoragePermission: Boolean,
+    focusRestoreSongId: String? = null,
+    focusRestoreTick: Int = 0,
+    onFocusRestoreFallback: () -> Unit = {},
     onFilterChange: (String) -> Unit,
     onPlayNow: (SongEntity) -> Unit,
     onEnqueue: (SongEntity) -> Unit,
@@ -55,6 +60,8 @@ fun LocalLibraryPane(
 ) {
     var sortByName by remember { mutableStateOf(false) }
     var pendingDeleteSong by remember { mutableStateOf<SongEntity?>(null) }
+    val gridState = rememberLazyGridState()
+    val playNowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
 
     val filtered = remember(songs, filter, sortByName) {
         val q = filter.trim().lowercase()
@@ -72,6 +79,37 @@ fun LocalLibraryPane(
             }
         } else {
             matched.sortedByDescending { it.addedAt }
+        }
+    }
+
+    // Restore TV focus directly onto the "立即唱" button of the song that just finished playing
+    LaunchedEffect(focusRestoreTick) {
+        if (focusRestoreTick <= 0) return@LaunchedEffect
+        val targetId = focusRestoreSongId
+        val targetIdx = if (!targetId.isNullOrBlank()) {
+            filtered.indexOfFirst { it.id == targetId }
+        } else -1
+        if (targetIdx >= 0 && targetId != null) {
+            val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+            if (!isVisible) {
+                gridState.scrollToItem(targetIdx)
+            }
+            kotlinx.coroutines.delay(80)
+            var restored = runCatching {
+                playNowFocusRequesters[targetId]?.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!restored) {
+                kotlinx.coroutines.delay(80)
+                restored = runCatching {
+                    playNowFocusRequesters[targetId]?.requestFocus()
+                    true
+                }.getOrDefault(false)
+            }
+            if (!restored) onFocusRestoreFallback()
+        } else {
+            kotlinx.coroutines.delay(60)
+            onFocusRestoreFallback()
         }
     }
 
@@ -96,12 +134,12 @@ fun LocalLibraryPane(
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(KtvSurfaceElevated)
                     .tvFocusable(
                         shape = RoundedCornerShape(12.dp),
                         onClick = { sortByName = !sortByName }
                     )
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(KtvSurfaceElevated)
                     .padding(horizontal = 12.dp, vertical = 14.dp)
             ) {
                 Row(
@@ -123,15 +161,23 @@ fun LocalLibraryPane(
                 }
             }
 
-            Button(
-                onClick = onImportLocalClick,
-                colors = ButtonDefaults.buttonColors(containerColor = KtvSurfaceElevated),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
+            Box(
+                modifier = Modifier
+                    .tvFocusable(
+                        shape = RoundedCornerShape(12.dp),
+                        onClick = onImportLocalClick
+                    )
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(KtvSurfaceElevated)
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
             ) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null, tint = KtvGold, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("导入本地MV", fontSize = 13.sp, color = Color.White)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = KtvGold, modifier = Modifier.size(18.dp))
+                    Text("导入本地MV", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -294,27 +340,41 @@ fun LocalLibraryPane(
                         color = KtvTextSecondary
                     )
                     Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = onGoToOnline,
-                        colors = ButtonDefaults.buttonColors(containerColor = KtvNeonPink),
-                        shape = RoundedCornerShape(24.dp)
+                    Box(
+                        modifier = Modifier
+                            .tvFocusable(
+                                shape = RoundedCornerShape(24.dp),
+                                onClick = onGoToOnline
+                            )
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(KtvNeonPink)
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
                     ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("去联网搜歌缓存", fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.CloudDownload, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text("去联网搜歌缓存", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(minSize = 290.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(filtered, key = { it.id }) { song ->
+                    val playNowRequester = remember(song.id) {
+                        playNowFocusRequesters.getOrPut(song.id) { FocusRequester() }
+                    }
                     LocalSongCard(
                         song = song,
+                        playNowFocusRequester = playNowRequester,
                         onPlayNow = { onPlayNow(song) },
                         onEnqueue = { onEnqueue(song) },
                         onDelete = { pendingDeleteSong = song }
@@ -356,13 +416,13 @@ fun LocalLibraryPane(
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(KtvSurfaceElevated)
                         .focusRequester(cancelFocusRequester)
                         .tvFocusable(
                             shape = RoundedCornerShape(10.dp),
                             onClick = { pendingDeleteSong = null }
                         )
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(KtvSurfaceElevated)
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Text("取消", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -371,8 +431,6 @@ fun LocalLibraryPane(
             confirmButton = {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFDC2626))
                         .tvFocusable(
                             shape = RoundedCornerShape(10.dp),
                             onClick = {
@@ -381,6 +439,8 @@ fun LocalLibraryPane(
                                 onDelete(toDelete)
                             }
                         )
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFDC2626))
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     Text("确认删除", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -393,6 +453,7 @@ fun LocalLibraryPane(
 @Composable
 private fun LocalSongCard(
     song: SongEntity,
+    playNowFocusRequester: FocusRequester,
     onPlayNow: () -> Unit,
     onEnqueue: () -> Unit,
     onDelete: () -> Unit
@@ -403,13 +464,19 @@ private fun LocalSongCard(
         song.localCoverPath?.takeIf { it.isNotBlank() }?.let { File(it) }
             ?: song.coverUrl.takeIf { it.isNotBlank() }
     }
+    var hasChildFocus by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onFocusChanged { hasChildFocus = it.hasFocus }
             .clip(RoundedCornerShape(14.dp))
-            .background(KtvSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .background(if (hasChildFocus) Color(0xFF281F4D) else KtvSurface)
+            .border(
+                width = if (hasChildFocus) 2.5.dp else 1.dp,
+                color = if (hasChildFocus) TvFocusHighlightColor.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -473,7 +540,12 @@ private fun LocalSongCard(
             )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallPillButton("立即唱", KtvNeonPink, onClick = onPlayNow)
+                SmallPillButton(
+                    text = "立即唱",
+                    color = KtvNeonPink,
+                    modifier = Modifier.focusRequester(playNowFocusRequester),
+                    onClick = onPlayNow
+                )
                 SmallPillButton("+点歌", KtvViolet, onClick = onEnqueue)
                 SmallPillButton("删除", Color(0xFF7F1D1D), onClick = onDelete)
             }
@@ -485,18 +557,19 @@ private fun LocalSongCard(
 fun SmallPillButton(
     text: String,
     color: Color,
+    modifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(color)
+        modifier = modifier
             .tvFocusable(
                 shape = RoundedCornerShape(8.dp),
                 onFocused = onFocused,
                 onClick = onClick
             )
+            .clip(RoundedCornerShape(8.dp))
+            .background(color)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {

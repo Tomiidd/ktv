@@ -359,29 +359,42 @@ fun HotspotQrPane(
                 }
             } else {
                 val canMigrate = activeUsbVolume != null && hasStoragePermission && localSongCount > 0
-                Button(
-                    onClick = onMigrateLocalToUsb,
-                    enabled = canMigrate,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KtvViolet,
-                        disabledContainerColor = KtvSurfaceElevated
-                    ),
-                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = 12.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            focusedScale = 1.03f,
+                            enabled = canMigrate,
+                            onClick = onMigrateLocalToUsb
+                        )
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (canMigrate) KtvViolet else KtvSurfaceElevated)
+                        .padding(vertical = 10.dp, horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.DriveFileMove, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = when {
-                            localSongCount == 0 -> "本机暂无待迁移歌曲"
-                            activeUsbVolume == null -> "插上 U 盘可一键迁移本机 $localSongCount 首歌（自动去重）"
-                            !hasStoragePermission -> "请先授予权限再迁移本机 $localSongCount 首歌"
-                            else -> "一键迁移本机 $localSongCount 首歌到 U 盘（自动去重）"
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.DriveFileMove,
+                            contentDescription = null,
+                            tint = if (canMigrate) Color.White else KtvTextSecondary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = when {
+                                localSongCount == 0 -> "本机暂无待迁移歌曲"
+                                activeUsbVolume == null -> "插上 U 盘可一键迁移本机 $localSongCount 首歌（自动去重）"
+                                !hasStoragePermission -> "请先授予权限再迁移本机 $localSongCount 首歌"
+                                else -> "一键迁移本机 $localSongCount 首歌到 U 盘（自动去重）"
+                            },
+                            color = if (canMigrate) Color.White else KtvTextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 

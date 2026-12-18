@@ -16,10 +16,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -86,14 +87,25 @@ fun OnlineSearchPane(
                 onImeAction = { onSearch(query) }
             )
 
-            Button(
-                onClick = { onSearch(query) },
-                enabled = !isSearching && query.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = KtvNeonPink),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
+            val canSearch = !isSearching && query.isNotBlank()
+            Box(
+                modifier = Modifier
+                    .tvFocusable(
+                        shape = RoundedCornerShape(12.dp),
+                        enabled = canSearch,
+                        onClick = { onSearch(query) }
+                    )
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (canSearch) KtvNeonPink else KtvSurfaceElevated)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text("搜歌", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    "搜歌",
+                    color = if (canSearch) Color.White else KtvTextSecondary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
             }
         }
 
@@ -372,12 +384,18 @@ private fun OnlineTrackCard(
     onDownloadOnly: () -> Unit,
     onCancelDownload: () -> Unit
 ) {
+    var hasChildFocus by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onFocusChanged { hasChildFocus = it.hasFocus }
             .clip(RoundedCornerShape(14.dp))
-            .background(KtvSurface)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .background(if (hasChildFocus) Color(0xFF281F4D) else KtvSurface)
+            .border(
+                width = if (hasChildFocus) 2.5.dp else 1.dp,
+                color = if (hasChildFocus) TvFocusHighlightColor.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
