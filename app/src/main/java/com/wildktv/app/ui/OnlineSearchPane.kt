@@ -1,5 +1,6 @@
 package com.wildktv.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -20,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -36,6 +40,8 @@ import com.wildktv.app.data.SearchCategory
 import com.wildktv.app.data.StorageTarget
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val HOT_KEYWORDS = listOf(
     "周杰伦 晴天", "陈奕迅 十年", "Beyond 海阔天空", "邓紫棋 泡沫",
@@ -57,6 +63,7 @@ fun OnlineSearchPane(
     activeDownloads: Map<String, DownloadTaskState>,
     storageTarget: StorageTarget,
     activeUsbVolume: UsbVolumeInfo?,
+    isFullScreenOverlay: Boolean = false,
     onQueryChange: (String) -> Unit,
     onCategoryChange: (SearchCategory) -> Unit,
     onSearch: (String) -> Unit,
@@ -66,6 +73,27 @@ fun OnlineSearchPane(
     onDownloadOnly: (OnlineTrack) -> Unit,
     onCancelDownload: (String) -> Unit
 ) {
+    val gridState = rememberLazyGridState()
+    val coroutineScope = rememberCoroutineScope()
+    val searchFocusRequester = remember { FocusRequester() }
+    val loadMoreFocusRequester = remember { FocusRequester() }
+    val buttonFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+
+    // Remember the exact card button focused in the online results grid so Back jumps to search bar
+    // and pressing Down on the search bar jumps right back to that exact button.
+    var isFocusInList by remember { mutableStateOf(false) }
+    var lastFocusedListTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var savedSearchReturnTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+
+    LaunchedEffect(query, category) {
+        savedSearchReturnTarget = null
+    }
+
+    BackHandler(enabled = !isFullScreenOverlay && isFocusInList) {
+        savedSearchReturnTarget = lastFocusedListTarget
+        runCatching { searchFocusRequester.requestFocus() }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -84,7 +112,62 @@ fun OnlineSearchPane(
                 accentColor = KtvNeonPink,
                 modifier = Modifier.weight(1f),
                 imeAction = ImeAction.Search,
-                onImeAction = { onSearch(query) }
+                onImeAction = {
+                    savedSearchReturnTarget = null
+                    onSearch(query)
+                },
+                focusRequester = searchFocusRequester,
+                onDownKey = {
+                    val saved = savedSearchReturnTarget
+                    if (saved == null || results.isEmpty()) {
+                        savedSearchReturnTarget = null
+                        return@TvSearchTextField false
+                    }
+                    val (targetId, targetSlot) = saved
+                    if (targetId == "__LOAD_MORE__") {
+                        savedSearchReturnTarget = null
+                        val loadMoreIdx = results.size
+                        val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == loadMoreIdx }
+                        if (isVisible) {
+                            val ok = runCatching {
+                                loadMoreFocusRequester.requestFocus()
+                                true
+                            }.getOrDefault(false)
+                            if (ok) return@TvSearchTextField true
+                        }
+                        coroutineScope.launch {
+                            gridState.scrollToItem(loadMoreIdx)
+                            delay(60)
+                            runCatching { loadMoreFocusRequester.requestFocus() }
+                        }
+                        return@TvSearchTextField true
+                    }
+                    val targetIdx = results.indexOfFirst { it.id == targetId }
+                    if (targetIdx >= 0) {
+                        savedSearchReturnTarget = null
+                        val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+                        if (isVisible) {
+                            val ok = runCatching {
+                                (buttonFocusRequesters["$targetId|$targetSlot"]
+                                    ?: buttonFocusRequesters["$targetId|0"])?.requestFocus()
+                                true
+                            }.getOrDefault(false)
+                            if (ok) return@TvSearchTextField true
+                        }
+                        coroutineScope.launch {
+                            gridState.scrollToItem(targetIdx)
+                            delay(60)
+                            runCatching {
+                                (buttonFocusRequesters["$targetId|$targetSlot"]
+                                    ?: buttonFocusRequesters["$targetId|0"])?.requestFocus()
+                            }
+                        }
+                        true
+                    } else {
+                        savedSearchReturnTarget = null
+                        false
+                    }
+                }
             )
 
             val canSearch = !isSearching && query.isNotBlank()
@@ -291,16 +374,34 @@ fun OnlineSearchPane(
             }
             else -> {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 290.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onFocusChanged { isFocusInList = it.hasFocus }
                 ) {
                     items(results, key = { it.id }) { track ->
+                        val playNowRequester = remember(track.id) {
+                            buttonFocusRequesters.getOrPut("${track.id}|0") { FocusRequester() }
+                        }
+                        val enqueueRequester = remember(track.id) {
+                            buttonFocusRequesters.getOrPut("${track.id}|1") { FocusRequester() }
+                        }
+                        val downloadRequester = remember(track.id) {
+                            buttonFocusRequesters.getOrPut("${track.id}|2") { FocusRequester() }
+                        }
                         OnlineTrackCard(
                             track = track,
                             isDownloaded = downloadedIds.contains(track.id),
                             downloadState = activeDownloads[track.id],
+                            playNowFocusRequester = playNowRequester,
+                            enqueueFocusRequester = enqueueRequester,
+                            downloadFocusRequester = downloadRequester,
+                            onButtonFocused = { slot ->
+                                lastFocusedListTarget = track.id to slot
+                            },
                             onPlayNow = { onPlayNow(track) },
                             onEnqueueAndDownload = { onEnqueueAndDownload(track) },
                             onDownloadOnly = { onDownloadOnly(track) },
@@ -335,11 +436,13 @@ fun OnlineSearchPane(
                                     ) {
                                         Box(
                                             modifier = Modifier
+                                                .focusRequester(loadMoreFocusRequester)
                                                 .clip(RoundedCornerShape(20.dp))
                                                 .background(KtvSurfaceElevated)
                                                 .border(1.dp, KtvNeonCyan.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
                                                 .tvFocusable(
                                                     shape = RoundedCornerShape(20.dp),
+                                                    onFocused = { lastFocusedListTarget = "__LOAD_MORE__" to 0 },
                                                     onClick = onLoadMore
                                                 )
                                                 .padding(horizontal = 24.dp, vertical = 9.dp)
@@ -379,6 +482,10 @@ private fun OnlineTrackCard(
     track: OnlineTrack,
     isDownloaded: Boolean,
     downloadState: DownloadTaskState?,
+    playNowFocusRequester: FocusRequester,
+    enqueueFocusRequester: FocusRequester,
+    downloadFocusRequester: FocusRequester,
+    onButtonFocused: (Int) -> Unit,
     onPlayNow: () -> Unit,
     onEnqueueAndDownload: () -> Unit,
     onDownloadOnly: () -> Unit,
@@ -479,8 +586,20 @@ private fun OnlineTrackCard(
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SmallPillButton("立即唱", KtvNeonPink, onClick = onPlayNow)
-                    SmallPillButton("+点歌", KtvViolet, onClick = onEnqueueAndDownload)
+                    SmallPillButton(
+                        text = "立即唱",
+                        color = KtvNeonPink,
+                        modifier = Modifier.focusRequester(playNowFocusRequester),
+                        onFocused = { onButtonFocused(0) },
+                        onClick = onPlayNow
+                    )
+                    SmallPillButton(
+                        text = "+点歌",
+                        color = KtvViolet,
+                        modifier = Modifier.focusRequester(enqueueFocusRequester),
+                        onFocused = { onButtonFocused(1) },
+                        onClick = onEnqueueAndDownload
+                    )
                     if (isDownloaded) {
                         Box(
                             modifier = Modifier
@@ -491,7 +610,13 @@ private fun OnlineTrackCard(
                             Text("已缓存", color = KtvGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
-                        SmallPillButton("缓存离线", Color(0xFF0284C7), onClick = onDownloadOnly)
+                        SmallPillButton(
+                            text = "缓存离线",
+                            color = Color(0xFF0284C7),
+                            modifier = Modifier.focusRequester(downloadFocusRequester),
+                            onFocused = { onButtonFocused(2) },
+                            onClick = onDownloadOnly
+                        )
                     }
                 }
             }

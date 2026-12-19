@@ -1,5 +1,6 @@
 package com.wildktv.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,8 @@ import com.wildktv.app.data.PortableLibraryHelper
 import com.wildktv.app.data.SongEntity
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.Collator
 import java.util.Locale
@@ -49,6 +52,7 @@ fun LocalLibraryPane(
     usbSongCount: Int,
     hasStoragePermission: Boolean,
     oplusOtgState: OplusOtgState = OplusOtgState(),
+    isFullScreenOverlay: Boolean = false,
     focusRestoreSongId: String? = null,
     focusRestoreTick: Int = 0,
     onFocusRestoreFallback: () -> Unit = {},
@@ -65,7 +69,15 @@ fun LocalLibraryPane(
     var sortByName by remember { mutableStateOf(false) }
     var pendingDeleteSong by remember { mutableStateOf<SongEntity?>(null) }
     val gridState = rememberLazyGridState()
-    val playNowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val coroutineScope = rememberCoroutineScope()
+    val searchFocusRequester = remember { FocusRequester() }
+    val buttonFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+
+    // Remember the exact card button focused inside the list so pressing Back jumps straight
+    // to the search bar, and pressing Down on the search bar jumps right back to that button.
+    var isFocusInList by remember { mutableStateOf(false) }
+    var lastFocusedListTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var savedSearchReturnTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
     val filtered = remember(songs, filter, sortByName) {
         val q = filter.trim().lowercase()
@@ -86,6 +98,17 @@ fun LocalLibraryPane(
         }
     }
 
+    // Clear saved Down-return target if user changes the filter text so Down lands on fresh results
+    LaunchedEffect(filter) {
+        savedSearchReturnTarget = null
+    }
+
+    // While browsing songs in the list, a single Back press jumps focus straight to the search bar
+    BackHandler(enabled = !isFullScreenOverlay && isFocusInList && pendingDeleteSong == null) {
+        savedSearchReturnTarget = lastFocusedListTarget
+        runCatching { searchFocusRequester.requestFocus() }
+    }
+
     // Restore TV focus directly onto the "立即唱" button of the song that just finished playing
     LaunchedEffect(focusRestoreTick) {
         if (focusRestoreTick <= 0) return@LaunchedEffect
@@ -98,21 +121,21 @@ fun LocalLibraryPane(
             if (!isVisible) {
                 gridState.scrollToItem(targetIdx)
             }
-            kotlinx.coroutines.delay(80)
+            delay(80)
             var restored = runCatching {
-                playNowFocusRequesters[targetId]?.requestFocus()
+                buttonFocusRequesters["$targetId|0"]?.requestFocus()
                 true
             }.getOrDefault(false)
             if (!restored) {
-                kotlinx.coroutines.delay(80)
+                delay(80)
                 restored = runCatching {
-                    playNowFocusRequesters[targetId]?.requestFocus()
+                    buttonFocusRequesters["$targetId|0"]?.requestFocus()
                     true
                 }.getOrDefault(false)
             }
             if (!restored) onFocusRestoreFallback()
         } else {
-            kotlinx.coroutines.delay(60)
+            delay(60)
             onFocusRestoreFallback()
         }
     }
@@ -133,7 +156,37 @@ fun LocalLibraryPane(
                 onValueChange = onFilterChange,
                 placeholder = "按确认键搜歌名 / 歌手 / 拼音首字母 (如 ZJL、QT)...",
                 accentColor = KtvNeonCyan,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                focusRequester = searchFocusRequester,
+                onDownKey = {
+                    val saved = savedSearchReturnTarget
+                    val targetIdx = if (saved != null) filtered.indexOfFirst { it.id == saved.first } else -1
+                    if (saved != null && targetIdx >= 0) {
+                        savedSearchReturnTarget = null
+                        val (targetId, targetSlot) = saved
+                        val isVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == targetIdx }
+                        if (isVisible) {
+                            val ok = runCatching {
+                                (buttonFocusRequesters["$targetId|$targetSlot"]
+                                    ?: buttonFocusRequesters["$targetId|0"])?.requestFocus()
+                                true
+                            }.getOrDefault(false)
+                            if (ok) return@TvSearchTextField true
+                        }
+                        coroutineScope.launch {
+                            gridState.scrollToItem(targetIdx)
+                            delay(60)
+                            runCatching {
+                                (buttonFocusRequesters["$targetId|$targetSlot"]
+                                    ?: buttonFocusRequesters["$targetId|0"])?.requestFocus()
+                            }
+                        }
+                        true
+                    } else {
+                        savedSearchReturnTarget = null
+                        false
+                    }
+                }
             )
 
             Box(
@@ -400,15 +453,28 @@ fun LocalLibraryPane(
                 columns = GridCells.Adaptive(minSize = 290.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { isFocusInList = it.hasFocus }
             ) {
                 items(filtered, key = { it.id }) { song ->
                     val playNowRequester = remember(song.id) {
-                        playNowFocusRequesters.getOrPut(song.id) { FocusRequester() }
+                        buttonFocusRequesters.getOrPut("${song.id}|0") { FocusRequester() }
+                    }
+                    val enqueueRequester = remember(song.id) {
+                        buttonFocusRequesters.getOrPut("${song.id}|1") { FocusRequester() }
+                    }
+                    val deleteRequester = remember(song.id) {
+                        buttonFocusRequesters.getOrPut("${song.id}|2") { FocusRequester() }
                     }
                     LocalSongCard(
                         song = song,
                         playNowFocusRequester = playNowRequester,
+                        enqueueFocusRequester = enqueueRequester,
+                        deleteFocusRequester = deleteRequester,
+                        onButtonFocused = { slot ->
+                            lastFocusedListTarget = song.id to slot
+                        },
                         onPlayNow = { onPlayNow(song) },
                         onEnqueue = { onEnqueue(song) },
                         onDelete = { pendingDeleteSong = song }
@@ -488,6 +554,9 @@ fun LocalLibraryPane(
 private fun LocalSongCard(
     song: SongEntity,
     playNowFocusRequester: FocusRequester,
+    enqueueFocusRequester: FocusRequester,
+    deleteFocusRequester: FocusRequester,
+    onButtonFocused: (Int) -> Unit,
     onPlayNow: () -> Unit,
     onEnqueue: () -> Unit,
     onDelete: () -> Unit
@@ -593,10 +662,23 @@ private fun LocalSongCard(
                     text = "立即唱",
                     color = KtvNeonPink,
                     modifier = Modifier.focusRequester(playNowFocusRequester),
+                    onFocused = { onButtonFocused(0) },
                     onClick = onPlayNow
                 )
-                SmallPillButton("+点歌", KtvViolet, onClick = onEnqueue)
-                SmallPillButton("删除", Color(0xFF7F1D1D), onClick = onDelete)
+                SmallPillButton(
+                    text = "+点歌",
+                    color = KtvViolet,
+                    modifier = Modifier.focusRequester(enqueueFocusRequester),
+                    onFocused = { onButtonFocused(1) },
+                    onClick = onEnqueue
+                )
+                SmallPillButton(
+                    text = "删除",
+                    color = Color(0xFF7F1D1D),
+                    modifier = Modifier.focusRequester(deleteFocusRequester),
+                    onFocused = { onButtonFocused(2) },
+                    onClick = onDelete
+                )
             }
         }
     }

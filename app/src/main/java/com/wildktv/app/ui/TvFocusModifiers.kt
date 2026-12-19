@@ -44,6 +44,11 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -177,13 +182,15 @@ fun TvSearchTextField(
     accentColor: Color,
     modifier: Modifier = Modifier,
     imeAction: ImeAction = ImeAction.Search,
-    onImeAction: (() -> Unit)? = null
+    onImeAction: (() -> Unit)? = null,
+    focusRequester: FocusRequester = remember { FocusRequester() },
+    onDownKey: (() -> Boolean)? = null
 ) {
     var isEditing by remember { mutableStateOf(false) }
     var gainedFocusInEdit by remember { mutableStateOf(false) }
     var restoreBoxFocus by remember { mutableStateOf(false) }
 
-    val boxFocusRequester = remember { FocusRequester() }
+    val boxFocusRequester = focusRequester
     val editFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -268,6 +275,17 @@ fun TvSearchTextField(
                     .weight(1f)
                     .heightIn(min = 52.dp)
                     .focusRequester(boxFocusRequester)
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown &&
+                            keyEvent.key == Key.DirectionDown &&
+                            onDownKey != null &&
+                            onDownKey()
+                        ) {
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     .clip(RoundedCornerShape(14.dp))
                     .background(KtvSurface)
                     .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
