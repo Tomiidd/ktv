@@ -23,6 +23,48 @@ struct PlayerOverlayView: View {
                         if showControls { scheduleAutoHide() }
                     }
 
+                // Sleek neon audio stage backdrop for pure audio files (MP3/M4A/FLAC/WAV)
+                if LibraryStore.isAudioFile(vm.nowPlaying.activeSong?.localVideoPath) {
+                    ZStack {
+                        RadialGradient(
+                            colors: [Color(hex: 0x2E145E), Color(hex: 0x120C28), Color(hex: 0x070712)],
+                            center: .center,
+                            startRadius: 20,
+                            endRadius: 520
+                        )
+                        .ignoresSafeArea()
+
+                        VStack(spacing: 12) {
+                            ZStack {
+                                Circle()
+                                    .fill(KtvTheme.pinkVioletGradient)
+                                    .frame(width: 96, height: 96)
+                                    .overlay(Circle().stroke(Color.white.opacity(0.35), lineWidth: 2))
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 44, weight: .bold))
+                                    .foregroundColor(.white)
+                            }
+                            Text(vm.nowPlaying.title.isEmpty ? "纯音频播放" : vm.nowPlaying.title)
+                                .font(.system(size: 28, weight: .heavy))
+                                .foregroundColor(.white)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .padding(.horizontal, 40)
+                            if !vm.nowPlaying.artist.isEmpty {
+                                Text(vm.nowPlaying.artist)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(KtvTheme.neonCyan)
+                            }
+                            if !vm.nowPlaying.showLyrics {
+                                Text("纯音频播放中 · 可在底部控制栏开启同步歌词")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(KtvTheme.textSecondary)
+                            }
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+
                 // Buffering indicator
                 if vm.nowPlaying.isBuffering {
                     ProgressView("正在缓冲视频...")

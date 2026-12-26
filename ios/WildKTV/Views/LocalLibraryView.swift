@@ -167,6 +167,14 @@ private struct LocalSongCard: View {
                             .font(.system(size: 13))
                             .foregroundColor(KtvTheme.textSecondary)
                             .lineLimit(1)
+                        if LibraryStore.isAudioFile(song.localVideoPath) {
+                            let ext = URL(fileURLWithPath: song.localVideoPath ?? "").pathExtension.uppercased()
+                            if !ext.isEmpty {
+                                Text(ext)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(KtvTheme.gold)
+                            }
+                        }
                         if song.durationSec > 0 {
                             Text(formatDuration(song.durationSec))
                                 .font(.system(size: 12, design: .monospaced))
@@ -193,7 +201,7 @@ private struct LocalSongCard: View {
                 }
             }
 
-            // Action row (keeps trash button cleanly visible, never crowded out)
+            // Simplified action row aligned with Android: 立即唱 · +点歌 · 删除
             HStack(spacing: 8) {
                 Button(action: onPlay) {
                     Label(isPlayingNow ? "演唱中" : "立即唱", systemImage: "play.fill")
@@ -212,35 +220,23 @@ private struct LocalSongCard: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
-                        .background(KtvTheme.surfaceElevated)
+                        .background(KtvTheme.violet)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
-
-                if !song.hasBackingTrack && matchState == nil {
-                    Button(action: onMatchBacking) {
-                        Text("3秒配伴奏")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(KtvTheme.neonCyan)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 7)
-                            .background(KtvTheme.neonCyan.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Spacer(minLength: 0)
 
                 Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Color.red.opacity(0.85))
-                        .padding(8)
-                        .background(Color.red.opacity(0.12))
+                    Text("删除")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color(hex: 0x7F1D1D))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
             }
         }
         .padding(12)

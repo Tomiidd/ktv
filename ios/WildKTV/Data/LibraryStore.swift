@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Persists songs, queue, and score records in Application Support, and manages the
 /// portable `Documents/WildKTV/` folder (100% compatible with Android WildKTV USB format:
@@ -6,6 +7,31 @@ import Foundation
 final class LibraryStore {
     static let portableFolderName = "WildKTV"
     private static let videoExtensions: Set<String> = ["mp4", "m4v", "mov", "mkv", "webm", "ts"]
+    private static let audioExtensions: Set<String> = ["mp3", "m4a", "wav", "aac", "flac", "aiff"]
+    private static let playableExtensions: Set<String> = videoExtensions.union(audioExtensions)
+    private static let excludedDirs: Set<String> = [
+        "system volume information",
+        "$recycle.bin",
+        "recycler",
+        "lost.dir",
+        "found.000",
+        "android",
+        "node_modules",
+        "__pycache__"
+    ]
+
+    static func isAudioFile(_ pathOrName: String?) -> Bool {
+        guard let raw = pathOrName, !raw.isEmpty else { return false }
+        let ext = URL(fileURLWithPath: raw).pathExtension.lowercased()
+        return audioExtensions.contains(ext)
+    }
+
+    static func stableMediaId(relativePath: String) -> String {
+        let norm = relativePath.replacingOccurrences(of: "\\", with: "/").lowercased()
+        let digest = SHA256.hash(data: Data(norm.utf8))
+        let hex = digest.prefix(6).map { String(format: "%02x", $0) }.joined()
+        return "local_m_\(hex)"
+    }
 
     private let fm = FileManager.default
     private let encoder: JSONEncoder = {
@@ -149,14 +175,16 @@ final class LibraryStore {
         }
     }
 
-    // MARK: - Scan Portable WildKTV/ Directory
+    // MARK: - Scan Portable WildKTV/ or Full External USB Directory
 
-    func scanDirectory(_ rootDir: URL, maxDepth: Int = 3) -> [SongItem] {
+    func scanDirectory(_ rootDir: URL, maxDepth: Int = 5) -> [SongItem] {
         var results: [SongItem] = []
         var seenIds = Set<String>()
+        var seenPaths = Set<String>()
+        let basePath = rootDir.standardizedFileURL.path
 
         func walk(_ dir: URL, depth: Int) {
-            guard depth <= maxDepth else { return }
+            guard depth <= maxDepth, results.count < 2500 else { return }
             guard let children = try? fm.contentsOfDirectory(
                 at: dir,
                 includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey],
@@ -172,20 +200,42 @@ final class LibraryStore {
             }
 
             for child in children {
+                guard results.count < 2500 else { return }
                 let vals = try? child.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+                let name = child.lastPathComponent
+                let lowerName = name.lowercased()
                 if vals?.isDirectory == true {
-                    if child.lastPathComponent.caseInsensitiveCompare("System Volume Information") == .orderedSame { continue }
+                    if Self.excludedDirs.contains(lowerName) { continue }
                     walk(child, depth: depth + 1)
                     continue
                 }
+                if lowerName.hasSuffix(".part")
+                    || lowerName.hasSuffix("_backing.wav")
+                    || lowerName.hasSuffix(".backing.wav") {
+                    continue
+                }
                 let ext = child.pathExtension.lowercased()
-                guard Self.videoExtensions.contains(ext) else { continue }
-                if child.lastPathComponent.lowercased().hasSuffix(".part") { continue }
+                guard Self.playableExtensions.contains(ext) else { continue }
                 let size = Int64(vals?.fileSize ?? 0)
                 guard size > 1024 else { continue }
+                let absPath = child.standardizedFileURL.path
+                guard seenPaths.insert(absPath).inserted else { continue }
 
-                if let item = parseVideoFile(child, fileSize: size, modDate: vals?.contentModificationDate, siblingMap: siblingMap),
-                   seenIds.insert(item.id).inserted {
+                let relPath: String
+                if absPath.hasPrefix(basePath) {
+                    relPath = String(absPath.dropFirst(basePath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                } else {
+                    relPath = name
+                }
+
+                if let item = parseVideoFile(
+                    child,
+                    relativePath: relPath,
+                    baseRoot: rootDir,
+                    fileSize: size,
+                    modDate: vals?.contentModificationDate,
+                    siblingMap: siblingMap
+                ), seenIds.insert(item.id).inserted {
                     results.append(item)
                 }
             }
@@ -197,11 +247,14 @@ final class LibraryStore {
 
     private func parseVideoFile(
         _ videoURL: URL,
+        relativePath: String,
+        baseRoot: URL,
         fileSize: Int64,
         modDate: Date?,
         siblingMap: [String: URL]
     ) -> SongItem? {
         let stem = videoURL.deletingPathExtension().lastPathComponent
+        let isAudioOnly = Self.audioExtensions.contains(videoURL.pathExtension.lowercased())
         let metaURL = siblingMap["\(stem).meta.json"]
         let meta: PortableMeta? = metaURL.flatMap { url in
             guard let data = try? Data(contentsOf: url), data.count <= 65536 else { return nil }
@@ -238,7 +291,7 @@ final class LibraryStore {
         let addedAt: Int64
 
         if let m = meta {
-            id = m.id.isEmpty ? "local_\(Self.safeKeyForId(stem))" : m.id
+            id = m.id.isEmpty ? Self.stableMediaId(relativePath: relativePath) : m.id
             title = m.title.isEmpty ? stem : m.title
             artist = m.artist.isEmpty ? "本地曲库" : m.artist
             durationSec = m.durationSec
@@ -255,14 +308,21 @@ final class LibraryStore {
                 artist = parts[0]
                 title = parts.dropFirst().joined(separator: " - ")
             } else {
-                artist = "本地曲库"
+                let parent = videoURL.deletingLastPathComponent()
+                let parentName = parent.lastPathComponent
+                if parent.standardizedFileURL.path != baseRoot.standardizedFileURL.path
+                    && parentName.caseInsensitiveCompare(Self.portableFolderName) != .orderedSame {
+                    artist = "本地 · \(parentName)"
+                } else {
+                    artist = isAudioOnly ? "本地音频" : "本地视频"
+                }
                 title = stem
             }
-            id = "local_\(Self.safeKeyForId(stem))"
+            id = Self.stableMediaId(relativePath: relativePath)
             durationSec = 0
             coverUrlStr = ""
             sourceBvid = extractBvid(from: stem)
-            isKtvTrack = true
+            isKtvTrack = !isAudioOnly
             lyricsOffsetMs = 0
             addedAt = defaultAddedAt
         }
@@ -340,7 +400,7 @@ final class LibraryStore {
         let accessed = folderURL.startAccessingSecurityScopedResource()
         defer { if accessed { folderURL.stopAccessingSecurityScopedResource() } }
 
-        let candidates = scanDirectory(folderURL, maxDepth: 3)
+        let candidates = scanDirectory(folderURL, maxDepth: 5)
         var existingIds = Set(existingSongs.map { $0.id })
         var existingBvids = Set(existingSongs.compactMap { $0.sourceBvid }.filter { !$0.isEmpty })
         var existingKeys = Set(existingSongs.map { Self.normalizeDedupKey(title: $0.title, artist: $0.artist) })
