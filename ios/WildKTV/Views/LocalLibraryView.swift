@@ -10,12 +10,6 @@ struct LocalLibraryView: View {
         GridItem(.flexible(), spacing: 14)
     ]
 
-    private var audioExtLabel: String? {
-        guard let path = song.localVideoPath, LibraryStore.isAudioFile(path) else { return nil }
-        let ext = URL(fileURLWithPath: path).pathExtension.uppercased()
-        return ext.isEmpty ? nil : ext
-    }
-
     var body: some View {
         VStack(spacing: 14) {
             // Search & Sort Header
