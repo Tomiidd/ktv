@@ -27,6 +27,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -40,6 +45,7 @@ import com.wildktv.app.data.SearchCategory
 import com.wildktv.app.data.StorageTarget
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -84,6 +90,7 @@ fun OnlineSearchPane(
     var isFocusInList by remember { mutableStateOf(false) }
     var lastFocusedListTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var savedSearchReturnTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var gridNavJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(query, category) {
         savedSearchReturnTarget = null
@@ -380,6 +387,55 @@ fun OnlineSearchPane(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionUp) {
+                                val current = lastFocusedListTarget ?: return@onPreviewKeyEvent false
+                                val visible = gridState.layoutInfo.visibleItemsInfo
+                                val colCount = ((visible.maxOfOrNull { it.column } ?: 0) + 1).coerceAtLeast(1)
+                                val prevIdx = if (current.first == "__LOAD_MORE__") {
+                                    results.lastIndex
+                                } else {
+                                    val currentIdx = results.indexOfFirst { it.id == current.first }
+                                    if (currentIdx < 0) -1 else currentIdx - colCount
+                                }
+                                if (prevIdx >= 0 && prevIdx < results.size) {
+                                    val prevTrack = results[prevIdx]
+                                    val slot = if (current.first == "__LOAD_MORE__") 0 else current.second
+                                    lastFocusedListTarget = prevTrack.id to slot
+                                    val prevInfo = visible.firstOrNull { it.index == prevIdx }
+                                    val isFullyVisible = prevInfo != null && prevInfo.offset.y >= 0
+                                    if (isFullyVisible) {
+                                        gridNavJob?.cancel()
+                                        val moved = runCatching {
+                                            (buttonFocusRequesters["${prevTrack.id}|$slot"]
+                                                ?: buttonFocusRequesters["${prevTrack.id}|0"])?.requestFocus()
+                                            true
+                                        }.getOrDefault(false)
+                                        if (moved) return@onPreviewKeyEvent true
+                                    }
+                                    gridNavJob?.cancel()
+                                    gridNavJob = coroutineScope.launch {
+                                        val rowStart = prevIdx - (prevIdx % colCount)
+                                        gridState.scrollToItem(rowStart)
+                                        delay(35)
+                                        val ok = runCatching {
+                                            (buttonFocusRequesters["${prevTrack.id}|$slot"]
+                                                ?: buttonFocusRequesters["${prevTrack.id}|0"])?.requestFocus()
+                                            true
+                                        }.getOrDefault(false)
+                                        if (!ok) {
+                                            delay(45)
+                                            runCatching {
+                                                (buttonFocusRequesters["${prevTrack.id}|$slot"]
+                                                    ?: buttonFocusRequesters["${prevTrack.id}|0"])?.requestFocus()
+                                            }
+                                        }
+                                    }
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                            false
+                        }
                         .onFocusChanged { isFocusInList = it.hasFocus }
                 ) {
                     items(results, key = { it.id }) { track ->

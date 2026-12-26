@@ -23,6 +23,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +41,7 @@ import com.wildktv.app.data.PortableLibraryHelper
 import com.wildktv.app.data.SongEntity
 import com.wildktv.app.data.UsbVolumeInfo
 import com.wildktv.app.ui.theme.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -78,6 +84,7 @@ fun LocalLibraryPane(
     var isFocusInList by remember { mutableStateOf(false) }
     var lastFocusedListTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var savedSearchReturnTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var gridNavJob by remember { mutableStateOf<Job?>(null) }
 
     val filtered = remember(songs, filter, sortByName) {
         val q = filter.trim().lowercase()
@@ -455,6 +462,54 @@ fun LocalLibraryPane(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .onPreviewKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.DirectionUp) {
+                            val current = lastFocusedListTarget ?: return@onPreviewKeyEvent false
+                            val currentIdx = filtered.indexOfFirst { it.id == current.first }
+                            if (currentIdx < 0) return@onPreviewKeyEvent false
+                            val visible = gridState.layoutInfo.visibleItemsInfo
+                            val colCount = ((visible.maxOfOrNull { it.column } ?: 0) + 1).coerceAtLeast(1)
+                            val prevIdx = currentIdx - colCount
+                            if (prevIdx >= 0) {
+                                // Still have songs above this row: scroll up to the previous row in the
+                                // same column instead of letting Compose focus escape to the search bar!
+                                val prevSong = filtered[prevIdx]
+                                val slot = current.second
+                                lastFocusedListTarget = prevSong.id to slot
+                                val prevInfo = visible.firstOrNull { it.index == prevIdx }
+                                val isFullyVisible = prevInfo != null && prevInfo.offset.y >= 0
+                                if (isFullyVisible) {
+                                    gridNavJob?.cancel()
+                                    val moved = runCatching {
+                                        (buttonFocusRequesters["${prevSong.id}|$slot"]
+                                            ?: buttonFocusRequesters["${prevSong.id}|0"])?.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                    if (moved) return@onPreviewKeyEvent true
+                                }
+                                gridNavJob?.cancel()
+                                gridNavJob = coroutineScope.launch {
+                                    val rowStart = prevIdx - (prevIdx % colCount)
+                                    gridState.scrollToItem(rowStart)
+                                    delay(35)
+                                    val ok = runCatching {
+                                        (buttonFocusRequesters["${prevSong.id}|$slot"]
+                                            ?: buttonFocusRequesters["${prevSong.id}|0"])?.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!ok) {
+                                        delay(45)
+                                        runCatching {
+                                            (buttonFocusRequesters["${prevSong.id}|$slot"]
+                                                ?: buttonFocusRequesters["${prevSong.id}|0"])?.requestFocus()
+                                        }
+                                    }
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        false
+                    }
                     .onFocusChanged { isFocusInList = it.hasFocus }
             ) {
                 items(filtered, key = { it.id }) { song ->
