@@ -10,6 +10,12 @@ struct LocalLibraryView: View {
         GridItem(.flexible(), spacing: 14)
     ]
 
+    private var audioExtLabel: String? {
+        guard let path = song.localVideoPath, LibraryStore.isAudioFile(path) else { return nil }
+        let ext = URL(fileURLWithPath: path).pathExtension.uppercased()
+        return ext.isEmpty ? nil : ext
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             // Search & Sort Header
@@ -149,6 +155,12 @@ private struct LocalSongCard: View {
     let onMatchBacking: () -> Void
     let onDelete: () -> Void
 
+    private var audioExtLabel: String? {
+        guard let path = song.localVideoPath, LibraryStore.isAudioFile(path) else { return nil }
+        let ext = URL(fileURLWithPath: path).pathExtension.uppercased()
+        return ext.isEmpty ? nil : ext
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
@@ -167,13 +179,10 @@ private struct LocalSongCard: View {
                             .font(.system(size: 13))
                             .foregroundColor(KtvTheme.textSecondary)
                             .lineLimit(1)
-                        if LibraryStore.isAudioFile(song.localVideoPath) {
-                            let ext = URL(fileURLWithPath: song.localVideoPath ?? "").pathExtension.uppercased()
-                            if !ext.isEmpty {
-                                Text(ext)
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(KtvTheme.gold)
-                            }
+                        if let ext = audioExtLabel {
+                            Text(ext)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(KtvTheme.gold)
                         }
                         if song.durationSec > 0 {
                             Text(formatDuration(song.durationSec))
