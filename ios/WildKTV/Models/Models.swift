@@ -81,6 +81,28 @@ enum LibrarySortOrder: String, Codable {
     }
 }
 
+enum StorageTarget: String, Codable, CaseIterable, Identifiable {
+    case internalStorage = "INTERNAL"
+    case usb = "USB"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .internalStorage: return "存本机"
+        case .usb: return "存 U 盘"
+        }
+    }
+}
+
+struct UsbMountInfo: Equatable {
+    let name: String
+    let rootPath: String
+    let libraryPath: String
+    let freeBytes: Int64
+    let totalBytes: Int64
+}
+
 struct SongItem: Identifiable, Codable, Equatable, Hashable {
     let id: String
     var title: String
@@ -100,6 +122,10 @@ struct SongItem: Identifiable, Codable, Equatable, Hashable {
     var lyricsOffsetMs: Int64
     var playCount: Int
     var addedAt: Int64
+
+    var isUsbStorage: Bool {
+        sourceType == "usb"
+    }
 
     var hasBackingTrack: Bool {
         guard let path = localBackingPath, !path.isEmpty else { return false }

@@ -47,6 +47,13 @@ final class LibraryStore {
     private let queueDbURL: URL
     private let scoresDbURL: URL
 
+    private let usbBookmarkKey = "wildktv_usb_bookmark_v1"
+    private let storageTargetKey = "wildktv_storage_target_v1"
+    private let usbLock = NSLock()
+    private var activeUsbAccessURL: URL?
+    private var activeUsbRootURL: URL?
+    private var activeUsbLibraryURL: URL?
+
     init() {
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
         self.songsDir = docs.appendingPathComponent(Self.portableFolderName, isDirectory: true)
@@ -175,13 +182,362 @@ final class LibraryStore {
         }
     }
 
+    // MARK: - USB Direct Mount (Security-Scoped Bookmark, Zero-Copy Playback & Cross-Device WildKTV/)
+
+    func loadSavedStorageTarget() -> StorageTarget {
+        guard let raw = UserDefaults.standard.string(forKey: storageTargetKey),
+              let parsed = StorageTarget(rawValue: raw) else {
+            return .internalStorage
+        }
+        return parsed
+    }
+
+    func saveStorageTarget(_ target: StorageTarget) {
+        UserDefaults.standard.set(target.rawValue, forKey: storageTargetKey)
+    }
+
+    func mountUsbFolder(_ pickedURL: URL) -> UsbMountInfo? {
+        usbLock.lock()
+        defer { usbLock.unlock() }
+        releaseUsbSecurityScopeLocked()
+        let accessed = pickedURL.startAccessingSecurityScopedResource()
+        if accessed {
+            activeUsbAccessURL = pickedURL
+        }
+        if let bookmark = try? pickedURL.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(bookmark, forKey: usbBookmarkKey)
+        }
+        return activateUsbURLLocked(pickedURL)
+    }
+
+    func restoreSavedUsbMount() -> UsbMountInfo? {
+        usbLock.lock()
+        defer { usbLock.unlock() }
+        if let existing = activeUsbRootURL, fm.fileExists(atPath: existing.path) {
+            return buildUsbMountInfo(rootURL: existing, libraryURL: activeUsbLibraryURL ?? existing)
+        }
+        releaseUsbSecurityScopeLocked()
+        guard let data = UserDefaults.standard.data(forKey: usbBookmarkKey) else { return nil }
+        var isStale = false
+        guard let resolved = try? URL(
+            resolvingBookmarkData: data,
+            options: [],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ) else {
+            return nil
+        }
+        let accessed = resolved.startAccessingSecurityScopedResource()
+        if accessed {
+            activeUsbAccessURL = resolved
+        }
+        guard fm.fileExists(atPath: resolved.path) else {
+            releaseUsbSecurityScopeLocked()
+            return nil
+        }
+        if isStale, let fresh = try? resolved.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(fresh, forKey: usbBookmarkKey)
+        }
+        return activateUsbURLLocked(resolved)
+    }
+
+    func currentUsbMountInfoIfAccessible() -> UsbMountInfo? {
+        usbLock.lock()
+        defer { usbLock.unlock() }
+        return currentUsbMountInfoIfAccessibleLocked()
+    }
+
+    private func currentUsbMountInfoIfAccessibleLocked() -> UsbMountInfo? {
+        guard let root = activeUsbRootURL, let lib = activeUsbLibraryURL else { return nil }
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
+            releaseUsbSecurityScopeLocked()
+            return nil
+        }
+        // Probe directory listing to detect cleanly if external USB drive was physically unplugged
+        guard (try? fm.contentsOfDirectory(atPath: root.path)) != nil else {
+            releaseUsbSecurityScopeLocked()
+            return nil
+        }
+        return buildUsbMountInfo(rootURL: root, libraryURL: lib)
+    }
+
+    func unmountUsb(clearBookmark: Bool) {
+        usbLock.lock()
+        defer { usbLock.unlock() }
+        releaseUsbSecurityScopeLocked()
+        if clearBookmark {
+            UserDefaults.standard.removeObject(forKey: usbBookmarkKey)
+        }
+    }
+
+    private func releaseUsbSecurityScopeLocked() {
+        if let url = activeUsbAccessURL {
+            url.stopAccessingSecurityScopedResource()
+        }
+        activeUsbAccessURL = nil
+        activeUsbRootURL = nil
+        activeUsbLibraryURL = nil
+    }
+
+    private func activateUsbURLLocked(_ url: URL) -> UsbMountInfo? {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            releaseUsbSecurityScopeLocked()
+            return nil
+        }
+        let rootURL = url
+        let libraryURL: URL
+        if url.lastPathComponent.caseInsensitiveCompare(Self.portableFolderName) == .orderedSame {
+            libraryURL = url
+        } else {
+            libraryURL = url.appendingPathComponent(Self.portableFolderName, isDirectory: true)
+        }
+        activeUsbRootURL = rootURL
+        activeUsbLibraryURL = libraryURL
+        return buildUsbMountInfo(rootURL: rootURL, libraryURL: libraryURL)
+    }
+
+    private func buildUsbMountInfo(rootURL: URL, libraryURL: URL) -> UsbMountInfo {
+        let vals = try? rootURL.resourceValues(forKeys: [
+            .volumeNameKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
+            .volumeTotalCapacityKey
+        ])
+        let label = (vals?.volumeName?.isEmpty == false ? vals?.volumeName : nil) ?? rootURL.lastPathComponent
+        let freeBytes: Int64 = vals?.volumeAvailableCapacityForImportantUsage
+            ?? vals?.volumeAvailableCapacity.map { Int64($0) }
+            ?? 0
+        let totalBytes: Int64 = vals?.volumeTotalCapacity.map { Int64($0) } ?? 0
+        return UsbMountInfo(
+            name: label.isEmpty ? "外接 U 盘" : label,
+            rootPath: rootURL.path,
+            libraryPath: libraryURL.path,
+            freeBytes: freeBytes,
+            totalBytes: totalBytes
+        )
+    }
+
+    func writableUsbLibraryDir() -> URL? {
+        usbLock.lock()
+        let lib = activeUsbLibraryURL
+        let accessible = (currentUsbMountInfoIfAccessibleLocked() != nil)
+        usbLock.unlock()
+        guard let lib = lib, accessible else { return nil }
+        if !fm.fileExists(atPath: lib.path) {
+            do {
+                try fm.createDirectory(at: lib, withIntermediateDirectories: true)
+            } catch {
+                return nil
+            }
+        }
+        return fm.isWritableFile(atPath: lib.path) ? lib : nil
+    }
+
+    func scanMountedUsb() -> [SongItem] {
+        usbLock.lock()
+        let root = activeUsbRootURL
+        let lib = activeUsbLibraryURL
+        let accessible = (currentUsbMountInfoIfAccessibleLocked() != nil)
+        usbLock.unlock()
+        guard let root = root, let lib = lib, accessible else {
+            return []
+        }
+        var results: [SongItem] = []
+        var seenIds = Set<String>()
+        var seenPaths = Set<String>()
+
+        // Phase 1: Scan WildKTV/ first so app-downloaded songs keep full .meta.json / backing / lyrics / cover
+        if fm.fileExists(atPath: lib.path) {
+            let wildSongs = scanDirectory(lib, maxDepth: 3, sourceTypeOverride: "usb", labelPrefix: "U盘")
+            for s in wildSongs {
+                if seenIds.insert(s.id).inserted {
+                    if let vp = s.localVideoPath { seenPaths.insert(URL(fileURLWithPath: vp).standardizedFileURL.path) }
+                    results.append(s)
+                }
+            }
+        }
+
+        // Phase 2: Scan rest of mounted USB volume for any playable MP4/MOV/MP3/M4A/FLAC/WAV files
+        if root.standardizedFileURL.path != lib.standardizedFileURL.path {
+            let extraSongs = scanDirectory(
+                root,
+                maxDepth: 5,
+                sourceTypeOverride: "usb",
+                labelPrefix: "U盘",
+                extraSkipDirs: [Self.portableFolderName.lowercased()]
+            )
+            for s in extraSongs {
+                let normPath = s.localVideoPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path } ?? ""
+                if !normPath.isEmpty && !seenPaths.insert(normPath).inserted { continue }
+                if seenIds.insert(s.id).inserted {
+                    results.append(s)
+                }
+            }
+        }
+        return results.sorted { $0.addedAt > $1.addedAt }
+    }
+
+    func mergeLocalAndUsb(local: [SongItem], usb: [SongItem]) -> [SongItem] {
+        if usb.isEmpty { return local.sorted { $0.addedAt > $1.addedAt } }
+        if local.isEmpty { return usb.sorted { $0.addedAt > $1.addedAt } }
+
+        var seenIds = Set<String>()
+        var seenBvids = Set<String>()
+        var seenKeys = Set<String>()
+        var merged: [SongItem] = []
+
+        for s in usb {
+            seenIds.insert(s.id)
+            if let bv = s.sourceBvid, !bv.isEmpty { seenBvids.insert(bv) }
+            let k = Self.normalizeDedupKey(title: s.title, artist: s.artist)
+            if !k.isEmpty { seenKeys.insert(k) }
+            merged.append(s)
+        }
+        for s in local {
+            let bvDup = s.sourceBvid.map { !$0.isEmpty && seenBvids.contains($0) } ?? false
+            let k = Self.normalizeDedupKey(title: s.title, artist: s.artist)
+            let kDup = !k.isEmpty && seenKeys.contains(k)
+            if !seenIds.contains(s.id) && !bvDup && !kDup {
+                seenIds.insert(s.id)
+                merged.append(s)
+            }
+        }
+        return merged.sorted { $0.addedAt > $1.addedAt }
+    }
+
+    struct UsbMigrationResult {
+        let migratedCount: Int
+        let skippedDuplicateCount: Int
+        let failedCount: Int
+        let freedBytes: Int64
+        let errorMessage: String?
+    }
+
+    func migrateLocalSongsToUsb(
+        localSongs: [SongItem],
+        onProgress: @escaping @Sendable (String) -> Void
+    ) -> (result: UsbMigrationResult, deletedLocalIds: Set<String>) {
+        guard let targetDir = writableUsbLibraryDir() else {
+            return (
+                UsbMigrationResult(
+                    migratedCount: 0,
+                    skippedDuplicateCount: 0,
+                    failedCount: localSongs.count,
+                    freedBytes: 0,
+                    errorMessage: "未检测到可写入的 U 盘，请确认 U 盘已连接且格式为 exFAT/FAT32（NTFS 在 iPadOS 上仅只读）"
+                ),
+                []
+            )
+        }
+
+        let existingUsb = scanDirectory(targetDir, maxDepth: 3, sourceTypeOverride: "usb", labelPrefix: "U盘")
+        var usbIds = Set(existingUsb.map { $0.id })
+        var usbBvids = Set(existingUsb.compactMap { $0.sourceBvid }.filter { !$0.isEmpty })
+        var usbKeys = Set(existingUsb.map { Self.normalizeDedupKey(title: $0.title, artist: $0.artist) }.filter { !$0.isEmpty })
+
+        var migrated = 0
+        var skipped = 0
+        var failed = 0
+        var freedBytes: Int64 = 0
+        var deletedIds = Set<String>()
+
+        let total = localSongs.count
+        for (idx, song) in localSongs.enumerated() {
+            onProgress("正在迁移到 U 盘 (\(idx + 1)/\(total))：\(song.title)")
+            guard let srcVideoPath = song.localVideoPath, fm.fileExists(atPath: srcVideoPath) else {
+                deletedIds.insert(song.id)
+                continue
+            }
+            let srcVideoURL = URL(fileURLWithPath: srcVideoPath)
+            let songBytes = max(0, song.fileSizeBytes)
+
+            let key = Self.normalizeDedupKey(title: song.title, artist: song.artist)
+            let isDup = usbIds.contains(song.id)
+                || (song.sourceBvid.map { !$0.isEmpty && usbBvids.contains($0) } ?? false)
+                || (!key.isEmpty && usbKeys.contains(key))
+            if isDup {
+                deleteSongFiles(song)
+                deletedIds.insert(song.id)
+                skipped += 1
+                freedBytes += songBytes
+                continue
+            }
+
+            let safeStem = Self.safeKeyForId(song.id)
+            let ext = srcVideoURL.pathExtension.isEmpty ? "mp4" : srcVideoURL.pathExtension
+            let dstVideoURL = targetDir.appendingPathComponent("\(safeStem).\(ext)")
+            do {
+                if fm.fileExists(atPath: dstVideoURL.path) { try fm.removeItem(at: dstVideoURL) }
+                try fm.copyItem(at: srcVideoURL, to: dstVideoURL)
+
+                var dstBacking: String? = nil
+                if let bp = song.localBackingPath, fm.fileExists(atPath: bp) {
+                    let dst = targetDir.appendingPathComponent("\(safeStem)_backing.wav")
+                    try? fm.removeItem(at: dst)
+                    if (try? fm.copyItem(at: URL(fileURLWithPath: bp), to: dst)) != nil { dstBacking = dst.path }
+                }
+                var dstLyrics: String? = nil
+                if let lp = song.localLyricsPath, fm.fileExists(atPath: lp) {
+                    let dst = targetDir.appendingPathComponent("\(safeStem).lrc")
+                    try? fm.removeItem(at: dst)
+                    if (try? fm.copyItem(at: URL(fileURLWithPath: lp), to: dst)) != nil { dstLyrics = dst.path }
+                }
+                var dstCover: String? = nil
+                if let cp = song.localCoverPath, fm.fileExists(atPath: cp) {
+                    let cExt = URL(fileURLWithPath: cp).pathExtension
+                    let dst = targetDir.appendingPathComponent("\(safeStem).\(cExt.isEmpty ? "jpg" : cExt)")
+                    try? fm.removeItem(at: dst)
+                    if (try? fm.copyItem(at: URL(fileURLWithPath: cp), to: dst)) != nil { dstCover = dst.path }
+                }
+
+                var copied = song
+                copied.localVideoPath = dstVideoURL.path
+                copied.localBackingPath = dstBacking
+                copied.localLyricsPath = dstLyrics
+                copied.localCoverPath = dstCover
+                copied.sourceType = "usb"
+                writeMetaJson(in: targetDir, safeKey: safeStem, song: copied)
+
+                deleteSongFiles(song)
+                deletedIds.insert(song.id)
+                usbIds.insert(song.id)
+                if let bv = song.sourceBvid, !bv.isEmpty { usbBvids.insert(bv) }
+                if !key.isEmpty { usbKeys.insert(key) }
+                migrated += 1
+                freedBytes += songBytes
+            } catch {
+                failed += 1
+            }
+        }
+
+        return (
+            UsbMigrationResult(
+                migratedCount: migrated,
+                skippedDuplicateCount: skipped,
+                failedCount: failed,
+                freedBytes: freedBytes,
+                errorMessage: nil
+            ),
+            deletedIds
+        )
+    }
+
     // MARK: - Scan Portable WildKTV/ or Full External USB Directory
 
-    func scanDirectory(_ rootDir: URL, maxDepth: Int = 5) -> [SongItem] {
+    func scanDirectory(
+        _ rootDir: URL,
+        maxDepth: Int = 5,
+        sourceTypeOverride: String = "local",
+        labelPrefix: String = "本地",
+        extraSkipDirs: Set<String> = []
+    ) -> [SongItem] {
         var results: [SongItem] = []
         var seenIds = Set<String>()
         var seenPaths = Set<String>()
         let basePath = rootDir.standardizedFileURL.path
+        let skipDirs = Self.excludedDirs.union(extraSkipDirs)
 
         func walk(_ dir: URL, depth: Int) {
             guard depth <= maxDepth, results.count < 2500 else { return }
@@ -205,7 +561,7 @@ final class LibraryStore {
                 let name = child.lastPathComponent
                 let lowerName = name.lowercased()
                 if vals?.isDirectory == true {
-                    if Self.excludedDirs.contains(lowerName) { continue }
+                    if skipDirs.contains(lowerName) { continue }
                     walk(child, depth: depth + 1)
                     continue
                 }
@@ -234,7 +590,9 @@ final class LibraryStore {
                     baseRoot: rootDir,
                     fileSize: size,
                     modDate: vals?.contentModificationDate,
-                    siblingMap: siblingMap
+                    siblingMap: siblingMap,
+                    sourceTypeOverride: sourceTypeOverride,
+                    labelPrefix: labelPrefix
                 ), seenIds.insert(item.id).inserted {
                     results.append(item)
                 }
@@ -251,7 +609,9 @@ final class LibraryStore {
         baseRoot: URL,
         fileSize: Int64,
         modDate: Date?,
-        siblingMap: [String: URL]
+        siblingMap: [String: URL],
+        sourceTypeOverride: String,
+        labelPrefix: String
     ) -> SongItem? {
         let stem = videoURL.deletingPathExtension().lastPathComponent
         let isAudioOnly = Self.audioExtensions.contains(videoURL.pathExtension.lowercased())
@@ -293,7 +653,7 @@ final class LibraryStore {
         if let m = meta {
             id = m.id.isEmpty ? Self.stableMediaId(relativePath: relativePath) : m.id
             title = m.title.isEmpty ? stem : m.title
-            artist = m.artist.isEmpty ? "本地曲库" : m.artist
+            artist = m.artist.isEmpty ? "\(labelPrefix)曲库" : m.artist
             durationSec = m.durationSec
             coverUrlStr = m.coverUrl
             sourceBvid = m.sourceBvid.isEmpty ? nil : m.sourceBvid
@@ -312,9 +672,9 @@ final class LibraryStore {
                 let parentName = parent.lastPathComponent
                 if parent.standardizedFileURL.path != baseRoot.standardizedFileURL.path
                     && parentName.caseInsensitiveCompare(Self.portableFolderName) != .orderedSame {
-                    artist = "本地 · \(parentName)"
+                    artist = "\(labelPrefix) · \(parentName)"
                 } else {
-                    artist = isAudioOnly ? "本地音频" : "本地视频"
+                    artist = isAudioOnly ? "\(labelPrefix)音频" : "\(labelPrefix)视频"
                 }
                 title = stem
             }
@@ -338,7 +698,7 @@ final class LibraryStore {
             localBackingPath: backingURL?.path,
             localCoverPath: coverURL?.path,
             localLyricsPath: lyricsURL?.path,
-            sourceType: "local",
+            sourceType: sourceTypeOverride,
             sourceBvid: sourceBvid,
             fileSizeBytes: fileSize + backingSize,
             isDownloaded: true,
@@ -473,7 +833,8 @@ final class LibraryStore {
         return (imported, skipped)
     }
 
-    func deleteSongFiles(_ song: SongItem) {
+    @discardableResult
+    func deleteSongFiles(_ song: SongItem) -> Bool {
         let paths = [song.localVideoPath, song.localBackingPath, song.localLyricsPath, song.localCoverPath].compactMap { $0 }
         for p in paths {
             try? fm.removeItem(atPath: p)
@@ -482,7 +843,11 @@ final class LibraryStore {
             let vURL = URL(fileURLWithPath: vp)
             let metaURL = vURL.deletingLastPathComponent().appendingPathComponent("\(vURL.deletingPathExtension().lastPathComponent).meta.json")
             try? fm.removeItem(at: metaURL)
+            if fm.fileExists(atPath: vp) {
+                return false
+            }
         }
+        return true
     }
 
     func totalCacheBytes(for songs: [SongItem]) -> Int64 {

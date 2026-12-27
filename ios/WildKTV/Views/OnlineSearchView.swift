@@ -78,6 +78,27 @@ struct OnlineSearchView: View {
                     .buttonStyle(.plain)
                 }
                 Spacer()
+
+                Button {
+                    if vm.activeUsb != nil {
+                        vm.setStorageTarget(vm.storageTarget == .usb ? .internalStorage : .usb)
+                    } else {
+                        vm.selectedTab = 3
+                        vm.showToast("请先在「扫码/设置」里连接 exFAT 格式 U 盘")
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: (vm.storageTarget == .usb && vm.activeUsb != nil) ? "externaldrive.fill" : "ipad")
+                        Text((vm.storageTarget == .usb && vm.activeUsb != nil) ? "缓存至：U盘" : "缓存至：本机")
+                    }
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor((vm.storageTarget == .usb && vm.activeUsb != nil) ? Color(hex: 0x08101C) : KtvTheme.textSecondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background((vm.storageTarget == .usb && vm.activeUsb != nil) ? KtvTheme.neonCyan : KtvTheme.surfaceElevated)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 20)
 

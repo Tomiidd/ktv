@@ -19,10 +19,12 @@ final class SongDownloader {
 
     func downloadTrack(
         _ track: OnlineTrack,
+        targetDir: URL? = nil,
+        sourceType: String = "bilibili",
         onProgress: @escaping @Sendable (DownloadTaskState) -> Void
     ) async -> SongItem? {
         let safeKey = LibraryStore.safeKeyForId(track.id)
-        let dir = store.songsDir
+        let dir = targetDir ?? store.songsDir
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let finalVideoURL = dir.appendingPathComponent("\(safeKey).mp4")
@@ -161,7 +163,7 @@ final class SongDownloader {
             localBackingPath: nil,
             localCoverPath: savedCover,
             localLyricsPath: savedLyrics,
-            sourceType: "bilibili",
+            sourceType: sourceType,
             sourceBvid: track.bvid,
             fileSizeBytes: finalSize,
             isDownloaded: true,

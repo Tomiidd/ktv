@@ -1,16 +1,32 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum FolderPickerMode {
+    case mountUsb
+    case importToLocal
+}
+
 struct MainView: View {
     @ObservedObject var vm: KtvViewModel
     @State private var showFolderImporter = false
+    @State private var folderPickerMode: FolderPickerMode = .mountUsb
 
     private let tabs: [(title: String, icon: String)] = [
         ("离线曲库", "music.note.house.fill"),
         ("联网搜歌", "magnifyingglass"),
         ("已点队列", "list.bullet.rectangle.portrait"),
-        ("扫码点歌", "qrcode")
+        ("扫码/设置", "qrcode")
     ]
+
+    private func openUsbMountPicker() {
+        folderPickerMode = .mountUsb
+        showFolderImporter = true
+    }
+
+    private func openLocalImportPicker() {
+        folderPickerMode = .importToLocal
+        showFolderImporter = true
+    }
 
     var body: some View {
         ZStack {
@@ -71,7 +87,12 @@ struct MainView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let folder = urls.first {
-                vm.importExternalFolder(folder)
+                switch folderPickerMode {
+                case .mountUsb:
+                    vm.mountUsbFolder(folder)
+                case .importToLocal:
+                    vm.importExternalFolder(folder)
+                }
             }
         }
     }
@@ -187,9 +208,15 @@ struct MainView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(KtvTheme.textSecondary)
                 }
-                Text("已缓存 \(vm.songs.count) 首 · \(formatFileSize(vm.totalCacheBytes))")
-                    .font(.system(size: 11))
-                    .foregroundColor(KtvTheme.textSecondary.opacity(0.8))
+                if vm.activeUsb != nil {
+                    Text("U盘 \(vm.usbSongCount) 首 · 本机 \(vm.localSongCount) 首")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(KtvTheme.neonCyan)
+                } else {
+                    Text("已缓存 \(vm.songs.count) 首 · \(formatFileSize(vm.totalCacheBytes))")
+                        .font(.system(size: 11))
+                        .foregroundColor(KtvTheme.textSecondary.opacity(0.8))
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 14)
@@ -207,20 +234,39 @@ struct MainView: View {
 
             Spacer()
 
-            // Quick import WildKTV/ folder (USB drive / Files app)
+            // USB direct-mount button (zero-copy playback & cross-device WildKTV/)
             Button {
-                showFolderImporter = true
+                openUsbMountPicker()
             } label: {
-                Label(vm.isImportingFolder ? "导入中..." : "导入 WildKTV 曲库", systemImage: "folder.badge.plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(KtvTheme.neonCyan)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(KtvTheme.surfaceElevated)
-                    .clipShape(Capsule())
+                if vm.isScanningUsb {
+                    Label("扫描 U 盘中...", systemImage: "externaldrive.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(KtvTheme.neonCyan)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(KtvTheme.surfaceElevated)
+                        .clipShape(Capsule())
+                } else if vm.activeUsb != nil {
+                    Label("U盘已连（\(vm.usbSongCount)首）", systemImage: "externaldrive.fill.badge.checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(Color(hex: 0x08101C))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(KtvTheme.neonCyan)
+                        .clipShape(Capsule())
+                } else {
+                    Label("连接 U 盘", systemImage: "externaldrive.badge.plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(KtvTheme.neonCyan)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(KtvTheme.surfaceElevated)
+                        .overlay(Capsule().stroke(KtvTheme.neonCyan.opacity(0.45), lineWidth: 1))
+                        .clipShape(Capsule())
+                }
             }
             .buttonStyle(.plain)
-            .disabled(vm.isImportingFolder)
+            .disabled(vm.isScanningUsb)
 
             // Bilibili 1080P Login button
             Button {
@@ -252,13 +298,17 @@ struct MainView: View {
     private var contentArea: some View {
         switch vm.selectedTab {
         case 0:
-            LocalLibraryView(vm: vm)
+            LocalLibraryView(vm: vm, onConnectUsb: openUsbMountPicker)
         case 1:
             OnlineSearchView(vm: vm)
         case 2:
             QueueAndHistoryView(vm: vm)
         default:
-            HotspotQrView(vm: vm)
+            HotspotQrView(
+                vm: vm,
+                onConnectUsb: openUsbMountPicker,
+                onImportFolder: openLocalImportPicker
+            )
         }
     }
 }

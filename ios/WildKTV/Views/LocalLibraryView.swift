@@ -3,12 +3,20 @@ import UIKit
 
 struct LocalLibraryView: View {
     @ObservedObject var vm: KtvViewModel
+    let onConnectUsb: () -> Void
     @State private var songPendingDelete: SongItem? = nil
 
     private let columns = [
         GridItem(.flexible(), spacing: 14),
         GridItem(.flexible(), spacing: 14)
     ]
+
+    private var summaryTitle: String {
+        if vm.usbSongCount > 0 {
+            return "离线曲库共 \(vm.songs.count) 首（含 U 盘 \(vm.usbSongCount) 首，即插即唱）"
+        }
+        return "离线已缓存 \(vm.songs.count) 首"
+    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -68,6 +76,55 @@ struct LocalLibraryView: View {
             .padding(.horizontal, 20)
             .padding(.top, 14)
 
+            // TV-aligned USB & local library summary strip
+            HStack(spacing: 10) {
+                Text(summaryTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(KtvTheme.textSecondary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                if let usb = vm.activeUsb {
+                    Button {
+                        vm.refreshUsbMount(announce: true)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "externaldrive.fill")
+                            Text("U盘(\(usb.name)) · 剩 \(formatFileSize(usb.freeBytes))")
+                        }
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(KtvTheme.neonCyan)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(KtvTheme.neonCyan.opacity(0.14))
+                        .overlay(Capsule().stroke(KtvTheme.neonCyan.opacity(0.45), lineWidth: 1))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button(action: onConnectUsb) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "externaldrive.badge.plus")
+                            Text("插 U 盘直接唱")
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(KtvTheme.neonCyan)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(KtvTheme.surfaceElevated)
+                        .overlay(Capsule().stroke(KtvTheme.neonCyan.opacity(0.35), lineWidth: 1))
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text("本机：\(formatFileSize(vm.totalCacheBytes))")
+                    .font(.system(size: 12))
+                    .foregroundColor(KtvTheme.textSecondary.opacity(0.85))
+            }
+            .padding(.horizontal, 20)
+
             let list = vm.filteredLocalSongs
             if list.isEmpty {
                 Spacer()
@@ -78,23 +135,36 @@ struct LocalLibraryView: View {
                     Text(vm.songs.isEmpty ? "离线曲库还是空的" : "没有找到匹配的歌曲")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(.white)
-                    Text(vm.songs.isEmpty ? "去「联网搜歌」下载 MV，或点右上角「导入 WildKTV 曲库」从 U 盘/文件一键同步" : "换个歌名、歌手或拼音首字母试试")
+                    Text(vm.songs.isEmpty ? "去「联网搜歌」下载 MV，或插入 exFAT 格式 U 盘点「连接 U 盘」不占空间直接唱（与小米电视互通）" : "换个歌名、歌手或拼音首字母试试")
                         .font(.system(size: 14))
                         .foregroundColor(KtvTheme.textSecondary)
                         .multilineTextAlignment(.center)
                     if vm.songs.isEmpty {
-                        Button {
-                            vm.selectedTab = 1
-                        } label: {
-                            Text("去联网搜歌缓存")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 11)
-                                .background(KtvTheme.pinkVioletGradient)
-                                .clipShape(Capsule())
+                        HStack(spacing: 12) {
+                            Button(action: onConnectUsb) {
+                                Label("连接 U 盘直接唱", systemImage: "externaldrive.badge.plus")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(Color(hex: 0x08101C))
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 11)
+                                    .background(KtvTheme.neonCyan)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                vm.selectedTab = 1
+                            } label: {
+                                Text("去联网搜歌缓存")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 11)
+                                    .background(KtvTheme.pinkVioletGradient)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(32)
@@ -135,7 +205,11 @@ struct LocalLibraryView: View {
                 songPendingDelete = nil
             }
         } message: { song in
-            Text("确定要从本地曲库删除「\(song.title)」吗？将同时清理对应视频与伴奏缓存。")
+            if song.isUsbStorage {
+                Text("确定要从外接 U 盘删除「\(song.title)」吗？将同时清理 U 盘上对应的视频与伴奏文件。")
+            } else {
+                Text("确定要从本机曲库删除「\(song.title)」吗？将同时清理对应视频与伴奏缓存。")
+            }
         }
     }
 }
@@ -158,9 +232,20 @@ private struct LocalSongCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                coverThumbnail
-                    .frame(width: 84, height: 58)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                ZStack(alignment: .bottomTrailing) {
+                    coverThumbnail
+                        .frame(width: 84, height: 58)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    Text(song.isUsbStorage ? "U盘" : "离线")
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundColor(song.isUsbStorage ? Color(hex: 0x08101C) : .white)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(song.isUsbStorage ? KtvTheme.neonCyan : KtvTheme.green.opacity(0.9))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .padding(3)
+                }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(song.title)

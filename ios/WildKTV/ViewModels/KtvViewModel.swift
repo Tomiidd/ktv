@@ -20,6 +20,13 @@ final class KtvViewModel: ObservableObject {
     @Published var selectedTab: Int = 0 // Launch directly into 离线曲库!
     @Published var isOnline: Bool = true
     @Published var songs: [SongItem] = []
+    @Published var usbSongs: [SongItem] = []
+    private var localSongs: [SongItem] = []
+    @Published var activeUsb: UsbMountInfo? = nil
+    @Published var storageTarget: StorageTarget = .internalStorage
+    @Published var isScanningUsb: Bool = false
+    @Published var isMigratingToUsb: Bool = false
+    @Published var migrationStatus: String = ""
     @Published var queue: [QueueItem] = []
     @Published var scores: [ScoreRecord] = []
     @Published var sortOrder: LibrarySortOrder = .byTime
@@ -78,7 +85,15 @@ final class KtvViewModel: ObservableObject {
     }
 
     var totalCacheBytes: Int64 {
-        store.totalCacheBytes(for: songs)
+        store.totalCacheBytes(for: localSongs)
+    }
+
+    var localSongCount: Int {
+        localSongs.count
+    }
+
+    var usbSongCount: Int {
+        usbSongs.count
     }
 
     var downloadedIds: Set<String> {
@@ -133,11 +148,14 @@ final class KtvViewModel: ObservableObject {
     }
 
     private func loadInitialData() {
-        songs = store.loadSongs()
+        localSongs = store.loadSongs()
+        storageTarget = store.loadSavedStorageTarget()
         queue = store.loadQueue()
         scores = store.loadScores()
         nextQueueId = (queue.map { $0.queueId }.max() ?? 0) + 1
         nextScoreId = (scores.map { $0.recordId }.max() ?? 0) + 1
+        songs = localSongs
+        refreshUsbMount(announce: false)
     }
 
     private func setupPlayerCallbacks() {
@@ -219,10 +237,181 @@ final class KtvViewModel: ObservableObject {
         }
     }
 
-    func refreshLocalLibrary() {
-        let fresh = store.loadSongs()
-        songs = fresh
+    private func rebuildMergedSongs() {
+        songs = store.mergeLocalAndUsb(local: localSongs, usb: usbSongs)
         rebuildShufflePreview()
+    }
+
+    @discardableResult
+    private func updateSongInStore(id: String, mutate: (inout SongItem) -> Void) -> SongItem? {
+        if let uIdx = usbSongs.firstIndex(where: { $0.id == id }) {
+            mutate(&usbSongs[uIdx])
+            let updated = usbSongs[uIdx]
+            rebuildMergedSongs()
+            return updated
+        }
+        if let lIdx = localSongs.firstIndex(where: { $0.id == id }) {
+            mutate(&localSongs[lIdx])
+            let updated = localSongs[lIdx]
+            store.saveSongs(localSongs)
+            rebuildMergedSongs()
+            return updated
+        }
+        return nil
+    }
+
+    func refreshLocalLibrary() {
+        localSongs = store.loadSongs()
+        rebuildMergedSongs()
+        refreshUsbMount(announce: false)
+    }
+
+    // MARK: - External USB Direct-Mount (Zero-Copy Playback & Cross-Device WildKTV/)
+
+    func mountUsbFolder(_ url: URL) {
+        guard !isScanningUsb else { return }
+        isScanningUsb = true
+        let storeRef = self.store
+        Task.detached(priority: .userInitiated) {
+            let info = storeRef.mountUsbFolder(url)
+            let scanned = info != nil ? storeRef.scanMountedUsb() : []
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
+                self.isScanningUsb = false
+                if let mounted = info {
+                    self.activeUsb = mounted
+                    self.usbSongs = scanned
+                    self.rebuildMergedSongs()
+                    self.showToast("已连接 U 盘（\(mounted.name)）：发现 \(scanned.count) 首曲目，不占 iPad 空间直接唱！")
+                } else {
+                    self.showToast("无法读取所选 U 盘目录，请重新选择 U 盘根目录")
+                }
+            }
+        }
+    }
+
+    func refreshUsbMount(announce: Bool = false) {
+        guard !isScanningUsb else { return }
+        isScanningUsb = true
+        let hadUsb = (activeUsb != nil)
+        let storeRef = self.store
+        Task.detached(priority: .userInitiated) {
+            let info = storeRef.currentUsbMountInfoIfAccessible() ?? storeRef.restoreSavedUsbMount()
+            let scanned = info != nil ? storeRef.scanMountedUsb() : []
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
+                self.isScanningUsb = false
+                if let mounted = info {
+                    let newlyMounted = (self.activeUsb?.rootPath != mounted.rootPath)
+                    self.activeUsb = mounted
+                    self.usbSongs = scanned
+                    self.rebuildMergedSongs()
+                    if newlyMounted || announce {
+                        self.showToast("已加载 U 盘（\(mounted.name)）：共 \(scanned.count) 首可播曲目")
+                    }
+                } else {
+                    self.activeUsb = nil
+                    self.usbSongs = []
+                    if self.storageTarget == .usb {
+                        self.storageTarget = .internalStorage
+                        self.store.saveStorageTarget(.internalStorage)
+                    }
+                    if self.nowPlaying.activeSong?.isUsbStorage == true {
+                        self.stopPlayback()
+                    }
+                    self.rebuildMergedSongs()
+                    if hadUsb {
+                        self.showToast("外接 U 盘已断开，已自动切回本机曲库")
+                    } else if announce {
+                        self.showToast("未检测到已挂载的 U 盘，请点「连接 U 盘」选择你的 U 盘")
+                    }
+                }
+            }
+        }
+    }
+
+    func disconnectUsb() {
+        store.unmountUsb(clearBookmark: true)
+        activeUsb = nil
+        usbSongs = []
+        if storageTarget == .usb {
+            storageTarget = .internalStorage
+            store.saveStorageTarget(.internalStorage)
+        }
+        if nowPlaying.activeSong?.isUsbStorage == true {
+            stopPlayback()
+        }
+        rebuildMergedSongs()
+        showToast("已安全断开 U 盘曲库")
+    }
+
+    func setStorageTarget(_ target: StorageTarget) {
+        if target == .usb && activeUsb == nil {
+            showToast("请先点「连接 U 盘」挂载 U 盘，再切换存 U 盘")
+            return
+        }
+        if target == .usb && store.writableUsbLibraryDir() == nil {
+            showToast("当前 U 盘不可写入（NTFS 在 iPad 上只读），推荐使用 exFAT 格式 U 盘")
+            return
+        }
+        storageTarget = target
+        store.saveStorageTarget(target)
+        if target == .usb {
+            showToast("已切换：后续新下载将直接保存到 U 盘 WildKTV/（与小米电视互通）")
+        } else {
+            showToast("已切换：后续新下载将保存到 iPad 本机")
+        }
+    }
+
+    func migrateLocalSongsToUsb() {
+        guard !isMigratingToUsb else {
+            showToast("正在迁移中，请稍候...")
+            return
+        }
+        guard activeUsb != nil else {
+            showToast("请先连接 U 盘后再执行迁移")
+            return
+        }
+        let candidates = localSongs
+        guard !candidates.isEmpty else {
+            showToast("本机目前没有需要迁移的离线歌曲")
+            return
+        }
+        isMigratingToUsb = true
+        migrationStatus = "正在准备迁移 \(candidates.count) 首本机歌曲..."
+        let storeRef = self.store
+        Task.detached(priority: .userInitiated) {
+            let (res, deletedIds) = storeRef.migrateLocalSongsToUsb(localSongs: candidates) { status in
+                Task { @MainActor [weak self] in
+                    self?.migrationStatus = status
+                }
+            }
+            let refreshedUsb = storeRef.scanMountedUsb()
+            let updatedUsbInfo = storeRef.currentUsbMountInfoIfAccessible()
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
+                self.isMigratingToUsb = false
+                self.migrationStatus = ""
+                if !deletedIds.isEmpty {
+                    self.localSongs.removeAll { deletedIds.contains($0.id) }
+                    self.store.saveSongs(self.localSongs)
+                }
+                self.usbSongs = refreshedUsb
+                if let info = updatedUsbInfo { self.activeUsb = info }
+                self.rebuildMergedSongs()
+                if let err = res.errorMessage {
+                    self.showToast(err)
+                } else {
+                    let freedMb = Double(res.freedBytes) / 1_048_576.0
+                    var msg = "迁移完成：新增 \(res.migratedCount) 首到 U 盘"
+                    if res.skippedDuplicateCount > 0 {
+                        msg += "，去重跳过 \(res.skippedDuplicateCount) 首"
+                    }
+                    msg += String(format: "，释放本机 %.1f MB", freedMb)
+                    self.showToast(msg)
+                }
+            }
+        }
     }
 
     // MARK: - Toast
@@ -248,20 +437,28 @@ final class KtvViewModel: ObservableObject {
         if nowPlaying.songId == song.id {
             stopPlayback()
         }
-        store.deleteSongFiles(song)
-        songs.removeAll { $0.id == song.id }
-        store.saveSongs(songs)
+        let removed = store.deleteSongFiles(song)
+        if !removed && song.isUsbStorage {
+            showToast("无法删除该 U 盘文件（NTFS 在 iPad 上仅只读），推荐使用 exFAT 格式 U 盘")
+            return
+        }
+        if song.isUsbStorage {
+            usbSongs.removeAll { $0.id == song.id }
+        } else {
+            localSongs.removeAll { $0.id == song.id }
+            store.saveSongs(localSongs)
+        }
         queue.removeAll { $0.songId == song.id }
         store.saveQueue(queue)
         shuffleBag.removeAll { $0.id == song.id }
-        rebuildShufflePreview()
+        rebuildMergedSongs()
         showToast("已删除：\(song.title)")
     }
 
     func importExternalFolder(_ url: URL) {
         guard !isImportingFolder else { return }
         isImportingFolder = true
-        let currentSongs = self.songs
+        let currentSongs = self.localSongs
         let storeRef = self.store
         Task.detached(priority: .userInitiated) {
             let result = storeRef.importFromExternalFolder(url, existingSongs: currentSongs)
@@ -269,14 +466,14 @@ final class KtvViewModel: ObservableObject {
                 guard let self = self else { return }
                 self.isImportingFolder = false
                 if !result.imported.isEmpty {
-                    self.songs = (result.imported + self.songs).sorted { $0.addedAt > $1.addedAt }
-                    self.store.saveSongs(self.songs)
-                    self.rebuildShufflePreview()
-                    self.showToast("已导入 \(result.imported.count) 首歌曲（自动去重跳过 \(result.skipped) 首）")
+                    self.localSongs = (result.imported + self.localSongs).sorted { $0.addedAt > $1.addedAt }
+                    self.store.saveSongs(self.localSongs)
+                    self.rebuildMergedSongs()
+                    self.showToast("已拷贝导入 \(result.imported.count) 首到本机（跳过重复 \(result.skipped) 首）")
                 } else if result.skipped > 0 {
-                    self.showToast("所选目录中的 \(result.skipped) 首歌已全部在本地曲库中")
+                    self.showToast("所选目录中的 \(result.skipped) 首歌已全部在本机曲库中")
                 } else {
-                    self.showToast("未在所选文件夹中找到可导入的 KTV 视频")
+                    self.showToast("未在所选文件夹中找到可导入的音视频")
                 }
             }
         }
@@ -349,19 +546,39 @@ final class KtvViewModel: ObservableObject {
             statusText: "准备下载..."
         )
 
+        let saveToUsbDir: URL? = (storageTarget == .usb) ? store.writableUsbLibraryDir() : nil
+        let targetSourceType = (saveToUsbDir != nil) ? "usb" : "bilibili"
+        if storageTarget == .usb && saveToUsbDir == nil {
+            storageTarget = .internalStorage
+            store.saveStorageTarget(.internalStorage)
+            showToast("外接 U 盘不可写入，本次将自动保存到 iPad 本机")
+        }
+
         Task {
-            let saved = await downloader.downloadTrack(track) { [weak self] state in
+            let saved = await downloader.downloadTrack(
+                track,
+                targetDir: saveToUsbDir,
+                sourceType: targetSourceType
+            ) { [weak self] state in
                 Task { @MainActor [weak self] in
                     self?.downloads[track.id] = state
                 }
             }
             if let song = saved {
-                songs.removeAll { $0.id == song.id }
-                songs.insert(song, at: 0)
-                store.saveSongs(songs)
-                rebuildShufflePreview()
+                if song.isUsbStorage {
+                    usbSongs.removeAll { $0.id == song.id }
+                    usbSongs.insert(song, at: 0)
+                    if let updatedInfo = store.currentUsbMountInfoIfAccessible() {
+                        activeUsb = updatedInfo
+                    }
+                } else {
+                    localSongs.removeAll { $0.id == song.id }
+                    localSongs.insert(song, at: 0)
+                    store.saveSongs(localSongs)
+                }
+                rebuildMergedSongs()
                 downloads.removeValue(forKey: track.id)
-                showToast("已离线缓存：\(song.title)")
+                showToast(song.isUsbStorage ? "已缓存到 U 盘：\(song.title)" : "已离线缓存：\(song.title)")
 
                 if playWhenDone {
                     playLocalSong(song)
@@ -390,17 +607,15 @@ final class KtvViewModel: ObservableObject {
                 }
             }
             if outcome.success, let wavPath = outcome.backingWavPath {
-                if let idx = songs.firstIndex(where: { $0.id == song.id }) {
-                    songs[idx].localBackingPath = wavPath
-                    let vSize = Int64((try? FileManager.default.attributesOfItem(atPath: songs[idx].localVideoPath ?? "")[.size] as? Int64) ?? 0)
+                if let updatedSong = updateSongInStore(id: song.id, mutate: { item in
+                    item.localBackingPath = wavPath
+                    let vSize = Int64((try? FileManager.default.attributesOfItem(atPath: item.localVideoPath ?? "")[.size] as? Int64) ?? 0)
                     let bSize = Int64((try? FileManager.default.attributesOfItem(atPath: wavPath)[.size] as? Int64) ?? 0)
-                    songs[idx].fileSizeBytes = vSize + bSize
-                    store.saveSongs(songs)
-
+                    item.fileSizeBytes = vSize + bSize
+                }) {
                     if nowPlaying.songId == song.id {
                         let pos = playbackPositionMs
                         let mode = nowPlaying.vocalMode
-                        let updatedSong = songs[idx]
                         await reloadCurrentSongWithBacking(updatedSong, seekMs: pos, mode: mode)
                     }
                 }
@@ -464,9 +679,8 @@ final class KtvViewModel: ObservableObject {
         showPlayerOverlay = true
         scoreSummary = nil
 
-        if let idx = songs.firstIndex(where: { $0.id == song.id }) {
-            songs[idx].playCount += 1
-            store.saveSongs(songs)
+        updateSongInStore(id: song.id) { item in
+            item.playCount += 1
         }
 
         let bkURL = song.localBackingPath.map { URL(fileURLWithPath: $0) }
@@ -479,12 +693,12 @@ final class KtvViewModel: ObservableObject {
                 if let fetched = await lyricsApi.fetchLyrics(title: song.title, artist: song.artist), !fetched.isEmpty {
                     let vURL = URL(fileURLWithPath: vPath)
                     let lrcURL = vURL.deletingLastPathComponent().appendingPathComponent("\(vURL.deletingPathExtension().lastPathComponent).lrc")
-                    try? fetched.write(to: lrcURL, atomically: true, encoding: .utf8)
-                    let newParsed = LyricsParser.parse(fetched)
-                    if let idx = songs.firstIndex(where: { $0.id == song.id }) {
-                        songs[idx].localLyricsPath = lrcURL.path
-                        store.saveSongs(songs)
+                    if (try? fetched.write(to: lrcURL, atomically: true, encoding: .utf8)) != nil {
+                        updateSongInStore(id: song.id) { item in
+                            item.localLyricsPath = lrcURL.path
+                        }
                     }
+                    let newParsed = LyricsParser.parse(fetched)
                     if nowPlaying.songId == song.id {
                         nowPlaying.lyrics = newParsed
                     }
@@ -580,10 +794,10 @@ final class KtvViewModel: ObservableObject {
     func adjustLyricsOffset(_ deltaMs: Int64) {
         let updated = max(-10_000, min(10_000, nowPlaying.lyricsOffsetMs + deltaMs))
         nowPlaying.lyricsOffsetMs = updated
-        if let idx = songs.firstIndex(where: { $0.id == nowPlaying.songId }) {
-            songs[idx].lyricsOffsetMs = updated
-            store.saveSongs(songs)
-            store.updateMetaOffset(song: songs[idx], newOffsetMs: updated)
+        if let updatedSong = updateSongInStore(id: nowPlaying.songId, mutate: { item in
+            item.lyricsOffsetMs = updated
+        }) {
+            store.updateMetaOffset(song: updatedSong, newOffsetMs: updated)
         }
         let secStr = String(format: "%+.1fs", Double(updated) / 1000.0)
         showToast("歌词偏移：\(secStr)")
