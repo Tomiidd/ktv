@@ -75,28 +75,48 @@ struct PlayerOverlayView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
 
-                // Top-left: Now Playing + Upcoming 5 songs HUD + Live Scoring HUD
+                // Top-left: Back to Song Selector + Now Playing + Upcoming 5 songs HUD + Live Scoring HUD
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 8) {
-                            // Song Title & Vocal Mode pill (no dual-track badge per preference!)
+                            // Back button + Song Title & Vocal Mode pill (aligned with TV top-left HUD)
                             HStack(spacing: 10) {
-                                Text(vm.nowPlaying.title)
-                                    .font(.system(size: 18, weight: .heavy))
+                                Button {
+                                    vm.showPlayerOverlay = false
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "chevron.left")
+                                            .font(.system(size: 14, weight: .heavy))
+                                        Text("返回")
+                                            .font(.system(size: 14, weight: .bold))
+                                    }
                                     .foregroundColor(.white)
-                                    .lineLimit(1)
-                                Text(vm.nowPlaying.vocalMode.label)
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(vm.nowPlaying.vocalMode == .original ? .white : Color(hex: 0x08101C))
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 3)
-                                    .background(vm.nowPlaying.vocalMode == .original ? KtvTheme.neonPink : KtvTheme.neonCyan)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                                    .background(KtvTheme.neonPink)
                                     .clipShape(Capsule())
+                                    .shadow(color: KtvTheme.neonPink.opacity(0.45), radius: 8)
+                                }
+                                .buttonStyle(.plain)
+
+                                HStack(spacing: 10) {
+                                    Text(vm.nowPlaying.title)
+                                        .font(.system(size: 18, weight: .heavy))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                    Text(vm.nowPlaying.vocalMode.label)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(vm.nowPlaying.vocalMode == .original ? .white : Color(hex: 0x08101C))
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3)
+                                        .background(vm.nowPlaying.vocalMode == .original ? KtvTheme.neonPink : KtvTheme.neonCyan)
+                                        .clipShape(Capsule())
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.black.opacity(0.55))
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Color.black.opacity(0.55))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
 
                             // Live Scoring HUD
                             if vm.scoringMode != .off && vm.liveScoring.isActive {
@@ -227,16 +247,8 @@ struct PlayerOverlayView: View {
                     .frame(width: 48, alignment: .leading)
             }
 
-            // Main Controls Row (Play/Pause, Skip, Replay, Original/Accompaniment, Lyrics, Offset, Scoring, Back)
+            // Main Controls Row (Play/Pause, Skip, Replay, Original/Accompaniment, Lyrics, Offset, Scoring)
             HStack(spacing: 10) {
-                controlButton(
-                    icon: "chevron.left",
-                    label: "返回选歌",
-                    accent: Color.white.opacity(0.15)
-                ) {
-                    vm.showPlayerOverlay = false
-                }
-
                 controlButton(
                     icon: vm.nowPlaying.isPlaying ? "pause.fill" : "play.fill",
                     label: vm.nowPlaying.isPlaying ? "暂停" : "播放",

@@ -281,51 +281,51 @@ private struct OnlineTrackCard: View {
             }
 
             HStack(spacing: 8) {
+                Button(action: onPlayDirect) {
+                    Label("立即唱", systemImage: "play.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(KtvTheme.pinkVioletGradient)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onQueueAndCache) {
+                    Label("点歌", systemImage: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(KtvTheme.violet)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+
                 if isDownloaded {
-                    Label("已离线缓存", systemImage: "checkmark.circle.fill")
+                    Label("已缓存", systemImage: "checkmark.circle.fill")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(KtvTheme.green)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
-                        .background(KtvTheme.green.opacity(0.15))
+                        .background(KtvTheme.green.opacity(0.18))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 } else {
                     Button(action: onCache) {
                         Label(downloadState?.isFailed == true ? "重试缓存" : "缓存离线", systemImage: "arrow.down.circle.fill")
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(Color(hex: 0x08101C))
-                            .padding(.horizontal, 12)
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 7)
-                            .background(KtvTheme.cyanBlueGradient)
+                            .background(Color(hex: 0x0284C7))
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
                     .disabled(downloadState != nil && downloadState?.isFailed == false)
                 }
 
-                Button(action: onQueueAndCache) {
-                    Text("点歌+缓存")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(KtvTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-
                 Spacer(minLength: 0)
-
-                Button(action: onPlayDirect) {
-                    Label("直播", systemImage: "play.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(KtvTheme.neonPink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(KtvTheme.neonPink.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
             }
         }
         .padding(12)
