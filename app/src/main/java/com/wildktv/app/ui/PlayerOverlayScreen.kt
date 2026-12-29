@@ -917,7 +917,7 @@ private fun LiveScoringHud(liveScoringFlow: StateFlow<LiveScoringState>) {
 }
 
 @Composable
-private fun KtvDualLineLyrics(
+internal fun KtvDualLineLyrics(
     lyrics: List<LyricLine>,
     playbackPositionMsFlow: StateFlow<Long>,
     lyricsOffsetMs: Long,

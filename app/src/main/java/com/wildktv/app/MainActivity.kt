@@ -1,11 +1,14 @@
 package com.wildktv.app
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
@@ -23,11 +26,22 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.wildktv.app.ui.KtvMainScreen
 import com.wildktv.app.ui.KtvViewModel
+import com.wildktv.app.ui.PhonePortraitScreen
 import com.wildktv.app.ui.theme.WildKtvTheme
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: KtvViewModel by viewModels()
+    private var useLandscapeConsole: Boolean = true
+    private var isPhoneLandscapePlayer: Boolean = false
+
+    private fun detectUseLandscapeConsole(): Boolean {
+        val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val isTablet = resources.configuration.smallestScreenWidthDp >= 600
+        return isTvUiMode || hasLeanback || isTablet
+    }
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -79,10 +93,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Keep screen on & true full-screen immersive landscape KTV kiosk mode
+        useLandscapeConsole = detectUseLandscapeConsole()
+
+        // Keep screen on; lock TV/tablet to immersive landscape KTV kiosk, phone defaults to clean portrait
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        hideSystemBars()
+        if (useLandscapeConsole) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            hideSystemBars()
+        } else {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            showSystemBars()
+        }
 
         // Check & request mic permission for V2 real-time scoring
         val hasMic = ContextCompat.checkSelfPermission(
@@ -98,31 +120,50 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             WildKtvTheme {
-                KtvMainScreen(
-                    vm = viewModel,
-                    onImportLocalClick = {
-                        localVideoPicker.launch(arrayOf("video/*", "audio/*"))
-                    },
-                    onRequestMicPermission = {
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    },
-                    onRequestStoragePermission = {
+                val onImportLocal = {
+                    localVideoPicker.launch(arrayOf("video/*", "audio/*"))
+                }
+                val onRequestMic = {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+                val onRequestStorage = {
+                    runCatching {
+                        storagePermissionLauncher.launch(viewModel.buildStoragePermissionIntent())
+                    }.onFailure {
+                        viewModel.showToast("无法自动打开权限页，请在系统设置中授予星野KTV存储权限")
+                    }
+                    Unit
+                }
+                val onRequestOtg = {
+                    viewModel.requestEnableOtg {
                         runCatching {
-                            storagePermissionLauncher.launch(viewModel.buildStoragePermissionIntent())
+                            otgSettingsLauncher.launch(viewModel.buildOtgSettingsIntent())
                         }.onFailure {
-                            viewModel.showToast("无法自动打开权限页，请在系统设置中授予星野KTV存储权限")
-                        }
-                    },
-                    onRequestEnableOtg = {
-                        viewModel.requestEnableOtg {
-                            runCatching {
-                                otgSettingsLauncher.launch(viewModel.buildOtgSettingsIntent())
-                            }.onFailure {
-                                viewModel.showToast("请手动打开手机「设置 → 系统设置 → OTG 连接」")
-                            }
+                            viewModel.showToast("请手动打开手机「设置 → 系统设置 → OTG 连接」")
                         }
                     }
-                )
+                }
+
+                if (useLandscapeConsole) {
+                    KtvMainScreen(
+                        vm = viewModel,
+                        onImportLocalClick = onImportLocal,
+                        onRequestMicPermission = onRequestMic,
+                        onRequestStoragePermission = onRequestStorage,
+                        onRequestEnableOtg = onRequestOtg
+                    )
+                } else {
+                    PhonePortraitScreen(
+                        vm = viewModel,
+                        onImportLocalClick = onImportLocal,
+                        onRequestMicPermission = onRequestMic,
+                        onRequestStoragePermission = onRequestStorage,
+                        onRequestEnableOtg = onRequestOtg,
+                        onSetLandscapePlayer = { landscape ->
+                            setPhoneLandscapePlayer(landscape)
+                        }
+                    )
+                }
             }
         }
     }
@@ -202,9 +243,28 @@ class MainActivity : ComponentActivity() {
         storageVolumeCallback = null
     }
 
+    private fun setPhoneLandscapePlayer(landscape: Boolean) {
+        if (useLandscapeConsole) return
+        if (isPhoneLandscapePlayer == landscape) return
+        isPhoneLandscapePlayer = landscape
+        if (landscape) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            hideSystemBars()
+        } else {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            showSystemBars()
+        }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) {
+            if (useLandscapeConsole || isPhoneLandscapePlayer) {
+                hideSystemBars()
+            } else {
+                showSystemBars()
+            }
+        }
     }
 
     private fun hideSystemBars() {
@@ -212,5 +272,12 @@ class MainActivity : ComponentActivity() {
         insetsController.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         insetsController.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun showSystemBars() {
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = false
+        insetsController.show(WindowInsetsCompat.Type.systemBars())
     }
 }
