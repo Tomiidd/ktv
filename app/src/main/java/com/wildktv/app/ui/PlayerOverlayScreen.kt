@@ -63,6 +63,9 @@ import com.wildktv.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
+private val PlayerDarkChipBg = Color(0xFF1E1838)
+private val PlayerBrightCyan = Color(0xFF00E5FF)
+
 @Composable
 fun PlayerOverlayScreen(
     player: ExoPlayer,
@@ -664,7 +667,7 @@ fun PlayerOverlayScreen(
                         KtvControlChip(
                             icon = Icons.Default.RecordVoiceOver,
                             label = vocalLabel,
-                            highlight = if (isBacking) KtvNeonCyan else KtvSurfaceElevated,
+                            highlight = if (isBacking) PlayerBrightCyan else PlayerDarkChipBg,
                             textColor = if (isBacking) Color(0xFF04121D) else Color.White,
                             onFocused = { touchControlsTimer() },
                             onClick = { touchControlsTimer(); onCycleVocalMode() }
@@ -690,7 +693,7 @@ fun PlayerOverlayScreen(
                         KtvControlChip(
                             icon = Icons.Default.Subtitles,
                             label = if (nowPlaying.showLyricsOverlay) "歌词开" else "歌词关",
-                            highlight = if (nowPlaying.showLyricsOverlay) KtvViolet else KtvSurfaceElevated,
+                            highlight = if (nowPlaying.showLyricsOverlay) KtvViolet else PlayerDarkChipBg,
                             onFocused = { touchControlsTimer() },
                             onClick = { touchControlsTimer(); onToggleLyrics() }
                         )
@@ -699,11 +702,11 @@ fun PlayerOverlayScreen(
                             showLyricSearchDialog = true
                         }
                         if (nowPlaying.showLyricsOverlay && nowPlaying.lyrics.isNotEmpty()) {
-                            SmallPillButton("-0.5s", KtvSurfaceElevated, onFocused = { touchControlsTimer() }) {
+                            SmallPillButton("-0.5s", PlayerDarkChipBg, onFocused = { touchControlsTimer() }) {
                                 touchControlsTimer()
                                 onAdjustLyricsOffset(-500L)
                             }
-                            SmallPillButton("+0.5s", KtvSurfaceElevated, onFocused = { touchControlsTimer() }) {
+                            SmallPillButton("+0.5s", PlayerDarkChipBg, onFocused = { touchControlsTimer() }) {
                                 touchControlsTimer()
                                 onAdjustLyricsOffset(500L)
                             }
@@ -715,7 +718,7 @@ fun PlayerOverlayScreen(
                                 ScoringMode.LINE_IN -> "评分:内录"
                                 ScoringMode.OFF -> "评分:关"
                             },
-                            highlight = if (scoringMode == ScoringMode.OFF) KtvSurfaceElevated else Color(0xFFD97706),
+                            highlight = if (scoringMode == ScoringMode.OFF) PlayerDarkChipBg else Color(0xFFD97706),
                             onFocused = { touchControlsTimer() },
                             onClick = { touchControlsTimer(); onCycleScoringMode() }
                         )
@@ -746,7 +749,7 @@ fun PlayerOverlayScreen(
             AlertDialog(
                 onDismissRequest = { showLyricSearchDialog = false },
                 containerColor = KtvSurface,
-                title = { Text("搜索并绑定同步歌词", color = Color.White, fontWeight = FontWeight.Bold) },
+                title = { Text("搜索并绑定同步歌词", color = KtvTextPrimary, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -1011,7 +1014,7 @@ private fun WipingLyricText(
         if (isActive) {
             Text(
                 text = text,
-                color = KtvNeonCyan,
+                color = PlayerBrightCyan,
                 fontSize = fontSize,
                 fontWeight = FontWeight.ExtraBold,
                 style = TextStyle(shadow = lyricShadow),
@@ -1034,7 +1037,7 @@ private fun WipingLyricText(
 private fun KtvControlChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    highlight: Color = KtvSurfaceElevated,
+    highlight: Color = PlayerDarkChipBg,
     textColor: Color = Color.White,
     modifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
@@ -1154,7 +1157,7 @@ private fun ScoreCelebrationModal(
                             .weight(1f)
                             .tvFocusable(shape = RoundedCornerShape(12.dp), onClick = onReplay)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(KtvSurfaceElevated)
+                            .background(PlayerDarkChipBg)
                             .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {

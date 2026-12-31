@@ -93,7 +93,7 @@ fun PhonePortraitPlayer(
                         .clickable(onClick = onBackToConsole)
                         .padding(horizontal = 12.dp, vertical = 9.dp)
                 ) {
-                    Text("← 选歌", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("← 选歌", color = PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
 
                 Column(
@@ -102,7 +102,7 @@ fun PhonePortraitPlayer(
                 ) {
                     Text(
                         text = nowPlaying.title.ifBlank { "正在播放" },
-                        color = Color.White,
+                        color = KtvTextPrimary,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -282,8 +282,8 @@ fun PhonePortraitPlayer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF120D24))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f))
+                    .background(KtvSurface)
+                    .border(1.dp, KtvBorderSubtle)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -384,7 +384,7 @@ fun PhonePortraitPlayer(
             AlertDialog(
                 onDismissRequest = { showLyricSearchDialog = false },
                 containerColor = PhoneCardBg,
-                title = { Text("搜索同步歌词", color = Color.White, fontWeight = FontWeight.Bold) },
+                title = { Text("搜索同步歌词", color = KtvTextPrimary, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
@@ -396,15 +396,15 @@ fun PhonePortraitPlayer(
                             value = lyricQueryInput,
                             onValueChange = { lyricQueryInput = it },
                             singleLine = true,
-                            placeholder = { Text("例：邓丽君 甜蜜蜜") },
+                            placeholder = { Text("例：邓丽君 甜蜜蜜", color = KtvTextSecondary) },
                             modifier = Modifier.fillMaxWidth(),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = KtvNeonPink,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                                unfocusedBorderColor = KtvBorderSubtle,
                                 focusedContainerColor = PhoneInputBg,
                                 unfocusedContainerColor = PhoneInputBg,
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
+                                focusedTextColor = KtvTextPrimary,
+                                unfocusedTextColor = KtvTextPrimary
                             )
                         )
                     }
@@ -447,7 +447,7 @@ private fun PhoneSeekBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF100C20))
+            .background(KtvSurface)
             .padding(horizontal = 14.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -467,7 +467,7 @@ private fun PhoneSeekBar(
             colors = SliderDefaults.colors(
                 thumbColor = KtvNeonCyan,
                 activeTrackColor = KtvNeonPink,
-                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                inactiveTrackColor = KtvBorderSubtle
             )
         )
         Text(formatTimeMs(durationMs), color = KtvTextSecondary, fontSize = 12.sp)
@@ -481,13 +481,19 @@ private fun PortraitPlayerTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val tileBg = when {
+        highlighted -> KtvViolet.copy(alpha = if (isKtvLightTheme) 0.16f else 0.35f)
+        isKtvLightTheme -> PhoneSecBtnBg
+        else -> PhoneCtrlTileBg
+    }
+    val tileTextColor = if (highlighted && isKtvLightTheme) KtvViolet else KtvTextPrimary
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (highlighted) KtvViolet.copy(alpha = 0.35f) else PhoneCtrlTileBg)
+            .background(tileBg)
             .border(
                 1.dp,
-                if (highlighted) KtvViolet else Color.White.copy(alpha = 0.12f),
+                if (highlighted) KtvViolet else KtvBorderSubtle,
                 RoundedCornerShape(14.dp)
             )
             .clickable(onClick = onClick)
@@ -496,7 +502,7 @@ private fun PortraitPlayerTile(
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = tileTextColor,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -514,7 +520,7 @@ private fun MiniChipButton(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
-        Text(label, color = Color(0xFFE2E8F0), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = PhoneSecBtnText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -571,7 +577,7 @@ private fun PhoneScoreCelebrationModal(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(PhoneSecBtnBg)
+                        .background(Color(0xFF241E42))
                         .clickable(onClick = onReplay)
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center
