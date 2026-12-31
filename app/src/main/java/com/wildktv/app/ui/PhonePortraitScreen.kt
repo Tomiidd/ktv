@@ -488,8 +488,7 @@ fun PhonePortraitScreen(
                                 } else {
                                     vm.showToast("请先在「离线曲库」选一首歌")
                                 }
-                            },
-                            onOpenSettings = { showSettingsSheet = true }
+                            }
                         )
                     }
                 }
@@ -1347,8 +1346,7 @@ private fun PhoneControlsTab(
     onSkip: () -> Unit,
     onReplay: () -> Unit,
     onToggleVocalMode: () -> Unit,
-    onOpenPlayer: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenPlayer: () -> Unit
 ) {
     val isBacking = nowPlaying.vocalMode == VocalMode.ACCOMPANIMENT
     Column(
@@ -1408,41 +1406,6 @@ private fun PhoneControlsTab(
                 color = Color.White,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.ExtraBold
-            )
-        }
-
-        // Open Settings Button
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(PhoneSecBtnBg)
-                .clickable(onClick = onOpenSettings)
-                .padding(vertical = 14.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                "⚙ U 盘 / 扫码点歌 / 黑白皮肤设置",
-                color = PhoneSecBtnText,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        // Friendly Senior Tip Card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(PhoneCardBg)
-                .border(1.dp, KtvBorderSubtle, RoundedCornerShape(14.dp))
-                .padding(14.dp)
-        ) {
-            Text(
-                "💡 唱歌小提示：把手机连上 K 歌音响（蓝牙或音频线），点「纯伴奏」拿起无线话筒就能直接开唱。",
-                color = KtvTextSecondary,
-                fontSize = 14.sp,
-                lineHeight = 21.sp
             )
         }
     }
@@ -1549,7 +1512,7 @@ private fun PhoneSettingsModal(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("⚙ 高级设置（子女配置）", color = KtvTextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("⚙ 高级设置", color = KtvTextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
