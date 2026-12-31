@@ -183,7 +183,14 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
-    private val _scoringMode = MutableStateFlow(ScoringMode.AMBIENT_MIC)
+    private val prefs = application.getSharedPreferences("wildktv_prefs", Context.MODE_PRIVATE)
+
+    private val _scoringMode = MutableStateFlow(
+        runCatching {
+            val saved = prefs.getString("scoring_mode", null)
+            if (saved != null) ScoringMode.valueOf(saved) else ScoringMode.OFF
+        }.getOrDefault(ScoringMode.OFF)
+    )
     val scoringMode: StateFlow<ScoringMode> = _scoringMode.asStateFlow()
 
     private val _hasMicPermission = MutableStateFlow(false)
@@ -689,6 +696,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     fun setScoringMode(mode: ScoringMode) {
         _scoringMode.value = mode
+        prefs.edit().putString("scoring_mode", mode.name).apply()
         if (_nowPlaying.value.songId.isNotBlank() && _nowPlaying.value.isPlaying) {
             scoringEngine.startSession(mode, _hasMicPermission.value)
         } else if (mode == ScoringMode.OFF) {

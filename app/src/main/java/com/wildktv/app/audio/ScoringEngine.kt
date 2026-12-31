@@ -28,7 +28,7 @@ import kotlin.math.sqrt
 
 data class LiveScoringState(
     val isActive: Boolean = false,
-    val mode: ScoringMode = ScoringMode.AMBIENT_MIC,
+    val mode: ScoringMode = ScoringMode.OFF,
     val currentScore: Int = 0,
     val detectedHz: Float = 0f,
     val detectedNote: String = "--",
@@ -51,6 +51,9 @@ data class LiveScoringState(
 class ScoringEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var captureJob: Job? = null
+
+    @Volatile
+    private var activeRecorder: AudioRecord? = null
 
     private val _state = MutableStateFlow(LiveScoringState())
     val state: StateFlow<LiveScoringState> = _state.asStateFlow()
@@ -145,12 +148,24 @@ class ScoringEngine {
             val yinCmnd = FloatArray(yinMaxTau + 1)
 
             try {
+                activeRecorder = recorder
                 recorder.startRecording()
                 var frameCounter = 0
+                var consecutiveReadErrors = 0
 
                 while (isActive) {
                     val read = recorder.read(pcm, 0, frameSize)
-                    if (read <= 0) continue
+                    if (read <= 0) {
+                        consecutiveReadErrors++
+                        if (consecutiveReadErrors >= 8) {
+                            // Stop cleanly instead of hammering AudioFlinger when TV/device mic is unavailable
+                            _state.value = _state.value.copy(isActive = false, vocalLevel = 0f, detectedHz = 0f, detectedNote = "--")
+                            break
+                        }
+                        delay(40)
+                        continue
+                    }
+                    consecutiveReadErrors = 0
 
                     var sumSq = 0.0
                     for (i in 0 until read) {
@@ -241,6 +256,7 @@ class ScoringEngine {
                     )
                 }
             } finally {
+                if (activeRecorder === recorder) activeRecorder = null
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
             }
@@ -334,6 +350,7 @@ class ScoringEngine {
     }
 
     fun stopSession() {
+        runCatching { activeRecorder?.stop() }
         captureJob?.cancel()
         captureJob = null
         _state.value = _state.value.copy(isActive = false, vocalLevel = 0f, detectedHz = 0f, detectedNote = "--")
