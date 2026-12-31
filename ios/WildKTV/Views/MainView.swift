@@ -34,7 +34,7 @@ struct MainView: View {
 
             HStack(spacing: 0) {
                 sidebar
-                Divider().background(Color.white.opacity(0.08))
+                Divider().background(KtvTheme.borderSubtle)
                 VStack(spacing: 0) {
                     topBar
                     contentArea
@@ -43,7 +43,7 @@ struct MainView: View {
 
             if vm.showPlayerOverlay && !vm.nowPlaying.songId.isEmpty {
                 PlayerOverlayView(vm: vm)
-                    .preferredColorScheme(.dark)
+                    .environment(\.colorScheme, .dark)
                     .transition(.opacity)
                     .zIndex(20)
             }
@@ -132,14 +132,15 @@ struct MainView: View {
                                 .font(.system(size: 12, weight: .bold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(Color.white.opacity(isSelected ? 0.25 : 0.10))
+                                .background(isSelected ? Color.white.opacity(0.25) : KtvTheme.surfaceElevated)
                                 .clipShape(Capsule())
                         } else if idx == 2 && !vm.queue.isEmpty {
                             Text("\(vm.queue.count)")
                                 .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(KtvTheme.neonPink.opacity(0.85))
+                                .background(KtvTheme.neonPink.opacity(0.9))
                                 .clipShape(Capsule())
                         }
                     }

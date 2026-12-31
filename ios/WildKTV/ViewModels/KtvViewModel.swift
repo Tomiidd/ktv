@@ -58,7 +58,7 @@ final class KtvViewModel: ObservableObject {
     @Published var nowPlaying = NowPlayingState()
     @Published var playbackPositionMs: Int64 = 0
     @Published var showPlayerOverlay: Bool = false
-    @Published var scoringMode: ScoringMode = .ambientMic
+    @Published var scoringMode: ScoringMode = .off
     @Published var liveScoring = LiveScoringState()
     @Published var scoreSummary: ScoreSummary? = nil
 
@@ -152,6 +152,12 @@ final class KtvViewModel: ObservableObject {
         localSongs = store.loadSongs()
         storageTarget = store.loadSavedStorageTarget()
         isLightTheme = UserDefaults.standard.bool(forKey: "wildktv_light_theme_v1")
+        if let rawScoring = UserDefaults.standard.string(forKey: "wildktv_scoring_mode_v1"),
+           let savedScoring = ScoringMode(rawValue: rawScoring) {
+            scoringMode = savedScoring
+        } else {
+            scoringMode = .off
+        }
         queue = store.loadQueue()
         scores = store.loadScores()
         nextQueueId = (queue.map { $0.queueId }.max() ?? 0) + 1
@@ -814,8 +820,11 @@ final class KtvViewModel: ObservableObject {
 
     func setScoringMode(_ mode: ScoringMode) {
         scoringMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "wildktv_scoring_mode_v1")
         if showPlayerOverlay && !nowPlaying.songId.isEmpty {
             scoringEngine.startSession(mode: mode)
+        } else if mode == .off {
+            scoringEngine.stopSession()
         }
         showToast("评分模式：\(mode.label)")
     }
