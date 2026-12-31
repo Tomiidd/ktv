@@ -54,18 +54,19 @@ import com.wildktv.app.ui.theme.*
 import java.text.Collator
 import java.util.Locale
 
-// Palette aligned with wildktv_remote.html
-internal val PhoneBgDeep = Color(0xFF0B0818)
-internal val PhoneHeaderStart = Color(0xFF25104D)
-internal val PhoneHeaderEnd = Color(0xFF0F172A)
-internal val PhoneTabBarBg = Color(0xFF141029)
-internal val PhoneCardBg = Color(0xFF16112B)
-internal val PhoneInputBg = Color(0xFF1A1533)
-internal val PhoneCtrlTileBg = Color(0xFF1D1738)
-internal val PhoneSecBtnBg = Color(0xFF241E42)
+// Dynamic palette supporting both Dark ("暗夜黑") and Light ("清爽白") skins
+internal val PhoneBgDeep: Color get() = if (isKtvLightTheme) Color(0xFFF3F5FA) else Color(0xFF0B0818)
+internal val PhoneHeaderStart: Color get() = if (isKtvLightTheme) Color(0xFFFFFFFF) else Color(0xFF25104D)
+internal val PhoneHeaderEnd: Color get() = if (isKtvLightTheme) Color(0xFFEFF6FF) else Color(0xFF0F172A)
+internal val PhoneTabBarBg: Color get() = if (isKtvLightTheme) Color(0xFFE2E8F0) else Color(0xFF141029)
+internal val PhoneCardBg: Color get() = if (isKtvLightTheme) Color(0xFFFFFFFF) else Color(0xFF16112B)
+internal val PhoneInputBg: Color get() = if (isKtvLightTheme) Color(0xFFFFFFFF) else Color(0xFF1A1533)
+internal val PhoneCtrlTileBg: Color get() = if (isKtvLightTheme) Color(0xFFFFFFFF) else Color(0xFF1D1738)
+internal val PhoneSecBtnBg: Color get() = if (isKtvLightTheme) Color(0xFFE2E8F0) else Color(0xFF241E42)
+internal val PhoneSecBtnText: Color get() = if (isKtvLightTheme) Color(0xFF0F172A) else Color(0xFFE2E8F0)
 internal val PhonePinkBrush = Brush.horizontalGradient(listOf(Color(0xFFEC4899), Color(0xFF8B5CF6)))
 internal val PhoneCyanBrush = Brush.horizontalGradient(listOf(Color(0xFF06B6D4), Color(0xFF3B82F6)))
-internal val PhoneBrandBrush = Brush.horizontalGradient(listOf(Color(0xFFFF4DA6), Color(0xFF00E5FF)))
+internal val PhoneBrandBrush = Brush.horizontalGradient(listOf(Color(0xFFE11D74), Color(0xFF0284C7)))
 
 private val SENIOR_HOT_KEYWORDS = listOf(
     "经典老歌", "邓丽君", "经典红歌", "粤语怀旧", "凤凰传奇",
@@ -124,6 +125,7 @@ fun PhonePortraitScreen(
     val hostUrls by vm.hostUrls.collectAsState()
     val isOnline by vm.isOnline.collectAsState()
     val cacheSizeMb by vm.cacheSizeMb.collectAsState()
+    val isLightTheme by vm.isLightTheme.collectAsState()
 
     var activeTab by remember { mutableStateOf(PhoneTab.LOCAL) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -290,7 +292,7 @@ fun PhonePortraitScreen(
                             ) {
                                 Text(
                                     "⚙ 设置",
-                                    color = Color(0xFFE2E8F0),
+                                    color = PhoneSecBtnText,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -305,8 +307,8 @@ fun PhonePortraitScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.07f))
-                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                            .background(if (isKtvLightTheme) Color(0xFFE9EEF6) else Color.White.copy(alpha = 0.07f))
+                            .border(1.dp, KtvBorderSubtle, RoundedCornerShape(12.dp))
                             .clickable {
                                 if (nowPlaying.songId.isNotBlank()) {
                                     vm.setFullScreenPlayer(true)
@@ -337,7 +339,7 @@ fun PhonePortraitScreen(
                                 } else {
                                     "当前空闲，点下面歌曲马上开唱！"
                                 },
-                                color = Color(0xFFE2E8F0),
+                                color = KtvTextPrimary,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -494,9 +496,11 @@ fun PhonePortraitScreen(
             }
         }
 
-        // Settings Bottom Sheet (USB, QR Server, Scoring, Bilibili Login, Safe Manage-Delete Switch)
+        // Settings Bottom Sheet (Skin, USB, QR Server, Scoring, Bilibili Login, Safe Manage-Delete Switch)
         if (showSettingsSheet) {
             PhoneSettingsModal(
+                isLightTheme = isLightTheme,
+                onSelectLightTheme = vm::setLightTheme,
                 manageDeleteMode = manageDeleteMode,
                 onToggleManageDelete = {
                     manageDeleteMode = !manageDeleteMode
@@ -549,7 +553,7 @@ fun PhonePortraitScreen(
                 title = {
                     Text(
                         "确认删除歌曲？",
-                        color = Color.White,
+                        color = KtvTextPrimary,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -565,7 +569,7 @@ fun PhonePortraitScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingDeleteSong = null }) {
-                        Text("取消", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("取消", color = KtvTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 },
                 confirmButton = {
@@ -655,7 +659,7 @@ private fun PhoneLocalLibraryTab(
                 onValueChange = onFilterChange,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                textStyle = TextStyle(color = KtvTextPrimary, fontSize = 16.sp),
                 placeholder = {
                     Text(
                         "搜歌名 / 歌手 / 首字母...",
@@ -675,7 +679,7 @@ private fun PhoneLocalLibraryTab(
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = KtvNeonCyan,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    unfocusedBorderColor = KtvBorderSubtle,
                     focusedContainerColor = PhoneInputBg,
                     unfocusedContainerColor = PhoneInputBg
                 )
@@ -689,7 +693,7 @@ private fun PhoneLocalLibraryTab(
             ) {
                 Text(
                     text = if (sortByName) "按歌名" else "按时间",
-                    color = Color(0xFFE2E8F0),
+                    color = PhoneSecBtnText,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -754,7 +758,7 @@ private fun PhoneLocalLibraryTab(
             ) {
                 Text(
                     text = if (songs.isEmpty()) "曲库里还没有歌" else "没找到匹配的歌曲",
-                    color = Color.White,
+                    color = KtvTextPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -791,7 +795,7 @@ private fun PhoneLocalLibraryTab(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(PhoneCardBg)
-                            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .border(1.dp, KtvBorderSubtle, RoundedCornerShape(14.dp))
                             .clickable { onPlayNow(song) }
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -800,7 +804,7 @@ private fun PhoneLocalLibraryTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = song.title,
-                                color = Color.White,
+                                color = KtvTextPrimary,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -843,7 +847,7 @@ private fun PhoneLocalLibraryTab(
                             ) {
                                 Text(
                                     "+点",
-                                    color = Color(0xFFE2E8F0),
+                                    color = PhoneSecBtnText,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -906,7 +910,7 @@ private fun PhoneOnlineSearchTab(
                 onValueChange = onQueryChange,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                textStyle = TextStyle(color = KtvTextPrimary, fontSize = 16.sp),
                 placeholder = {
                     Text(
                         "输入歌名或歌手（支持语音输入）",
@@ -933,7 +937,7 @@ private fun PhoneOnlineSearchTab(
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = KtvNeonPink,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    unfocusedBorderColor = KtvBorderSubtle,
                     focusedContainerColor = PhoneInputBg,
                     unfocusedContainerColor = PhoneInputBg
                 )
@@ -948,7 +952,7 @@ private fun PhoneOnlineSearchTab(
                     }
                     .padding(horizontal = 18.dp, vertical = 16.dp)
             ) {
-                Text("搜索", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("搜索", color = if (!isSearching && query.isNotBlank()) Color.White else PhoneSecBtnText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -972,7 +976,7 @@ private fun PhoneOnlineSearchTab(
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("KTV版优先", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("KTV版优先", color = if (isKtv) Color.White else PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             Box(
                 modifier = Modifier
@@ -986,7 +990,7 @@ private fun PhoneOnlineSearchTab(
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("综合全搜", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("综合全搜", color = if (!isKtv) Color.White else PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -1011,7 +1015,7 @@ private fun PhoneOnlineSearchTab(
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text(kw, color = Color(0xFFE2E8F0), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(kw, color = PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1073,7 +1077,7 @@ private fun PhoneOnlineSearchTab(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(PhoneCardBg)
-                            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                            .border(1.dp, KtvBorderSubtle, RoundedCornerShape(14.dp))
                             .clickable { onPlayNow(track) }
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1082,7 +1086,7 @@ private fun PhoneOnlineSearchTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = (if (track.isKtvLikely) "[KTV] " else "") + track.cleanTitle,
-                                color = Color.White,
+                                color = KtvTextPrimary,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2,
@@ -1151,7 +1155,7 @@ private fun PhoneOnlineSearchTab(
                         ) {
                             Text(
                                 text = if (isLoadingMore) "正在加载更多..." else "加载更多结果",
-                                color = Color.White,
+                                color = PhoneSecBtnText,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1232,7 +1236,7 @@ private fun PhoneQueueTab(
                                 .clickable(onClick = onShuffleOffline)
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) {
-                            Text("🔀 随机循环离线曲库", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("🔀 随机循环离线曲库", color = PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1244,7 +1248,7 @@ private fun PhoneQueueTab(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(PhoneCardBg)
-                        .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                        .border(1.dp, KtvBorderSubtle, RoundedCornerShape(14.dp))
                         .padding(horizontal = 14.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -1252,7 +1256,7 @@ private fun PhoneQueueTab(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "${idx + 1}. ${item.title}",
-                            color = Color.White,
+                            color = KtvTextPrimary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -1287,7 +1291,7 @@ private fun PhoneQueueTab(
                                 .clickable { onRemove(item.queueId) }
                                 .padding(horizontal = 12.dp, vertical = 9.dp)
                         ) {
-                            Text("移除", color = Color(0xFFE2E8F0), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("移除", color = PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1316,7 +1320,7 @@ private fun PhoneQueueTab(
                 ) {
                     Text(
                         text = "${idx + 1}. ${rec.songTitle} · ${rec.artist}",
-                        color = Color.White,
+                        color = KtvTextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -1418,8 +1422,8 @@ private fun PhoneControlsTab(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                "⚙ U 盘 / 扫码点歌 / 高级设置",
-                color = Color(0xFFE2E8F0),
+                "⚙ U 盘 / 扫码点歌 / 黑白皮肤设置",
+                color = PhoneSecBtnText,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -1431,7 +1435,7 @@ private fun PhoneControlsTab(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(PhoneCardBg)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                .border(1.dp, KtvBorderSubtle, RoundedCornerShape(14.dp))
                 .padding(14.dp)
         ) {
             Text(
@@ -1459,7 +1463,7 @@ private fun PhoneBigCtrlTile(
             )
             .border(
                 width = 1.dp,
-                color = if (highlighted) KtvNeonCyan else Color.White.copy(alpha = 0.12f),
+                color = if (highlighted) KtvNeonCyan else KtvBorderSubtle,
                 shape = RoundedCornerShape(16.dp)
             )
             .clickable(onClick = onClick)
@@ -1468,7 +1472,7 @@ private fun PhoneBigCtrlTile(
     ) {
         Text(
             text = text,
-            color = if (highlighted) KtvNeonCyan else Color.White,
+            color = if (highlighted) KtvNeonCyan else KtvTextPrimary,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -1479,6 +1483,8 @@ private fun PhoneBigCtrlTile(
 
 @Composable
 private fun PhoneSettingsModal(
+    isLightTheme: Boolean,
+    onSelectLightTheme: (Boolean) -> Unit,
     manageDeleteMode: Boolean,
     onToggleManageDelete: () -> Unit,
     cacheSizeMb: Float,
@@ -1543,7 +1549,7 @@ private fun PhoneSettingsModal(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("⚙ 高级设置（子女配置）", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("⚙ 高级设置（子女配置）", color = KtvTextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -1551,7 +1557,7 @@ private fun PhoneSettingsModal(
                         .clickable(onClick = onDismiss)
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text("关闭", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("关闭", color = PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -1563,6 +1569,34 @@ private fun PhoneSettingsModal(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // 0. Theme Skin Switch (Dark / Light)
+                SettingsCard(title = "界面皮肤（黑/白主题）") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(if (!isLightTheme) Modifier.background(PhonePinkBrush) else Modifier.background(PhoneSecBtnBg))
+                                .clickable { onSelectLightTheme(false) }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("🌙 暗夜黑皮肤", color = if (!isLightTheme) Color.White else PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(if (isLightTheme) Modifier.background(PhoneCyanBrush) else Modifier.background(PhoneSecBtnBg))
+                                .clickable { onSelectLightTheme(true) }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("☀ 清爽白皮肤", color = if (isLightTheme) Color.White else PhoneSecBtnText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
                 // 1. Safe Manage-Delete Switch + Import Local MV
                 SettingsCard(title = "歌单管理与本地导入") {
                     Row(
@@ -1571,7 +1605,7 @@ private fun PhoneSettingsModal(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("允许删除歌曲", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("允许删除歌曲", color = KtvTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             Text("默认关闭，防止老人滑动时误删曲库", color = KtvTextSecondary, fontSize = 12.sp)
                         }
                         Switch(
@@ -1617,7 +1651,7 @@ private fun PhoneSettingsModal(
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(target.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(target.label, color = if (selected) Color.White else PhoneSecBtnText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1632,7 +1666,7 @@ private fun PhoneSettingsModal(
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("重扫 U 盘", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("重扫 U 盘", color = PhoneSecBtnText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         if (!hasStoragePermission) {
                             Box(
@@ -1700,7 +1734,7 @@ private fun PhoneSettingsModal(
                                     .clickable(onClick = onRefreshIp)
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
-                                Text("刷新IP", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("刷新IP", color = PhoneSecBtnText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                             Box(
                                 modifier = Modifier
@@ -1747,7 +1781,7 @@ private fun PhoneSettingsModal(
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(short, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(short, color = if (selected) Color.White else PhoneSecBtnText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1788,7 +1822,7 @@ private fun PhoneSettingsModal(
                                     .clickable(onClick = onLogoutBili)
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("退出", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("退出", color = PhoneSecBtnText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     } else if (biliQrSession != null && biliQrBitmap != null) {
@@ -1842,10 +1876,10 @@ private fun SettingsCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(PhoneCardBg)
-            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+            .border(1.dp, KtvBorderSubtle, RoundedCornerShape(16.dp))
             .padding(14.dp)
     ) {
-        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = KtvTextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         content()
     }

@@ -220,7 +220,7 @@ fun LocalLibraryPane(
                         if (sortByName) "按名称排序" else "按时间排序",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = KtvTextPrimary
                     )
                 }
             }
@@ -240,7 +240,7 @@ fun LocalLibraryPane(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(Icons.Default.FolderOpen, contentDescription = null, tint = KtvGold, modifier = Modifier.size(18.dp))
-                    Text("导入本地MV", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("导入本地MV", fontSize = 13.sp, color = KtvTextPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -305,7 +305,7 @@ fun LocalLibraryPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF102436))
+                    .background(KtvUsbBannerBg)
                     .border(1.dp, KtvNeonCyan.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -335,7 +335,7 @@ fun LocalLibraryPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF332210))
+                    .background(KtvWarnBannerBg)
                     .border(1.dp, KtvGold.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -366,7 +366,7 @@ fun LocalLibraryPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (aiState.isFailed) Color(0xFF3A1628) else Color(0xFF152238))
+                    .background(if (aiState.isFailed) KtvWarnBannerBg else KtvUsbBannerBg)
                     .border(1.dp, KtvNeonCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -381,7 +381,7 @@ fun LocalLibraryPane(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "${aiState.title} · ${aiState.statusText}",
-                        color = if (aiState.isFailed) KtvGold else Color.White,
+                        color = if (aiState.isFailed) KtvGold else KtvTextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -409,8 +409,8 @@ fun LocalLibraryPane(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(KtvSurface.copy(alpha = 0.65f))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
+                    .background(KtvSurface.copy(alpha = 0.85f))
+                    .border(1.dp, KtvBorderSubtle, RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -425,7 +425,7 @@ fun LocalLibraryPane(
                         if (songs.isEmpty()) "离线曲库还没有歌曲" else "没有找到匹配的本地歌曲",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = KtvTextPrimary
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -547,7 +547,7 @@ fun LocalLibraryPane(
             title = {
                 Text(
                     "确认删除歌曲？",
-                    color = Color.White,
+                    color = KtvTextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp
                 )
@@ -580,7 +580,7 @@ fun LocalLibraryPane(
                         .background(KtvSurfaceElevated)
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text("取消", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("取消", color = KtvTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             },
             confirmButton = {
@@ -635,10 +635,10 @@ private fun LocalSongCard(
             .fillMaxWidth()
             .onFocusChanged { hasChildFocus = it.hasFocus }
             .clip(RoundedCornerShape(14.dp))
-            .background(if (hasChildFocus) Color(0xFF281F4D) else KtvSurface)
+            .background(if (hasChildFocus) KtvCardFocusedBg else KtvSurface)
             .border(
                 width = if (hasChildFocus) 2.5.dp else 1.dp,
-                color = if (hasChildFocus) TvFocusHighlightColor.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.08f),
+                color = if (hasChildFocus) TvFocusHighlightColor.copy(alpha = 0.92f) else KtvBorderSubtle,
                 shape = RoundedCornerShape(14.dp)
             )
             .padding(10.dp),
@@ -693,7 +693,7 @@ private fun LocalSongCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 song.title,
-                color = Color.White,
+                color = KtvTextPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -747,6 +747,7 @@ fun SmallPillButton(
     onFocused: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val labelColor = if (color == KtvSurfaceElevated) KtvTextPrimary else Color.White
     Box(
         modifier = modifier
             .tvFocusable(
@@ -759,6 +760,6 @@ fun SmallPillButton(
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(text, color = labelColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }

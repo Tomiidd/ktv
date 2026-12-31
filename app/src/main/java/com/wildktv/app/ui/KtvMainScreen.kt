@@ -84,6 +84,7 @@ fun KtvMainScreen(
     val hostUrls by vm.hostUrls.collectAsState()
     val isOnline by vm.isOnline.collectAsState()
     val cacheSizeMb by vm.cacheSizeMb.collectAsState()
+    val isLightTheme by vm.isLightTheme.collectAsState()
 
     val downloadedIds = remember(offlineSongs) {
         buildSet {
@@ -138,7 +139,7 @@ fun KtvMainScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.linearGradient(listOf(KtvBgDeep, Color(0xFF130B29), Color(0xFF0A1426)))
+                Brush.linearGradient(listOf(KtvBgDeep, KtvBgMid, KtvBgEnd))
             )
     ) {
         // Main Landscape KTV Console Layout (block TV focus from leaking behind fullscreen player)
@@ -156,8 +157,8 @@ fun KtvMainScreen(
                 modifier = Modifier
                     .width(90.dp)
                     .fillMaxHeight()
-                    .background(Color(0xFF0E091E))
-                    .border(1.dp, Color.White.copy(alpha = 0.06f))
+                    .background(KtvRailBg)
+                    .border(1.dp, KtvBorderSubtle)
                     .padding(vertical = 6.dp, horizontal = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
@@ -174,7 +175,7 @@ fun KtvMainScreen(
                         Icon(Icons.Default.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                     Spacer(Modifier.height(2.dp))
-                    Text("星野KTV", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    Text("星野KTV", color = KtvTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Black)
                     Text("V3 双轨纯伴奏", color = KtvNeonCyan, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                 }
 
@@ -234,8 +235,9 @@ fun KtvMainScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.LiveTv, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text("全屏MV", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        val mvFg = if (nowPlaying.songId.isNotBlank()) Color.White else KtvTextPrimary
+                        Icon(Icons.Default.LiveTv, contentDescription = null, tint = mvFg, modifier = Modifier.size(18.dp))
+                        Text("全屏MV", color = mvFg, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -247,7 +249,7 @@ fun KtvMainScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
-                        .background(Color(0xFF110C22).copy(alpha = 0.92f))
+                        .background(KtvTopBarBg)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -281,7 +283,7 @@ fun KtvMainScreen(
                             } else {
                                 "当前空闲 · 联网搜歌下载或打开「离线曲库」点歌"
                             },
-                            color = Color.White,
+                            color = KtvTextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -296,7 +298,7 @@ fun KtvMainScreen(
                                 Icon(
                                     if (nowPlaying.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                     contentDescription = "播放暂停",
-                                    tint = Color.White,
+                                    tint = KtvTextPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -304,7 +306,7 @@ fun KtvMainScreen(
                                 Icon(
                                     Icons.Default.SkipNext,
                                     contentDescription = "切歌",
-                                    tint = Color.White,
+                                    tint = KtvTextPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -407,6 +409,7 @@ fun KtvMainScreen(
                         KtvTab.HOTSPOT -> HotspotQrPane(
                             isServerRunning = isServerRunning,
                             hostUrls = hostUrls,
+                            isLightTheme = isLightTheme,
                             scoringMode = scoringMode,
                             hasMicPermission = hasMicPermission,
                             storageTarget = storageTarget,
@@ -422,6 +425,7 @@ fun KtvMainScreen(
                             generateQr = vm::generateQr,
                             onToggleServer = vm::toggleHttpServer,
                             onRefreshIp = vm::refreshHostIps,
+                            onSelectLightTheme = vm::setLightTheme,
                             onSelectScoringMode = vm::setScoringMode,
                             onRequestMicPermission = onRequestMicPermission,
                             onSelectStorageTarget = vm::setStorageTarget,
@@ -480,13 +484,13 @@ fun KtvMainScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = 14.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xEE181230))
+                    .background(KtvToastBg)
                     .border(1.dp, KtvNeonCyan.copy(alpha = 0.7f), RoundedCornerShape(24.dp))
                     .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
                 Text(
                     toastMessage.orEmpty(),
-                    color = KtvNeonCyan,
+                    color = if (isKtvLightTheme) Color.White else KtvNeonCyan,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -540,7 +544,7 @@ private fun RailTabItem(
                     ) {
                         Text(
                             if (badgeCount > 99) "99+" else "$badgeCount",
-                            color = Color(0xFF04121D),
+                            color = if (isKtvLightTheme) Color.White else Color(0xFF04121D),
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -550,7 +554,7 @@ private fun RailTabItem(
             Spacer(Modifier.height(3.dp))
             Text(
                 label,
-                color = if (selected) Color.White else KtvTextSecondary,
+                color = if (selected) KtvTextPrimary else KtvTextSecondary,
                 fontSize = 10.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             )

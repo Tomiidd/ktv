@@ -9,7 +9,7 @@ struct WildKTVApp: App {
     var body: some Scene {
         WindowGroup {
             MainView(vm: vm)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(vm.isLightTheme ? .light : .dark)
                 .onAppear {
                     UIApplication.shared.isIdleTimerDisabled = true
                 }

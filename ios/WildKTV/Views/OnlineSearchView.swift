@@ -22,7 +22,7 @@ struct OnlineSearchView: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(KtvTheme.textSecondary)
                     TextField("输入歌名或歌手（如：晴天 周杰伦）", text: $vm.onlineKeyword)
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                         .submitLabel(.search)
                         .onSubmit { vm.searchOnline() }
                     if !vm.onlineKeyword.isEmpty {
@@ -69,7 +69,7 @@ struct OnlineSearchView: View {
                     } label: {
                         Text(cat.label)
                             .font(.system(size: 13, weight: active ? .bold : .medium))
-                            .foregroundColor(active ? Color(hex: 0x08101C) : KtvTheme.textSecondary)
+                            .foregroundColor(active ? KtvTheme.onCyanText : KtvTheme.textSecondary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
                             .background(active ? KtvTheme.neonCyan : KtvTheme.surfaceElevated)
@@ -92,7 +92,7 @@ struct OnlineSearchView: View {
                         Text((vm.storageTarget == .usb && vm.activeUsb != nil) ? "缓存至：U盘" : "缓存至：本机")
                     }
                     .font(.system(size: 12, weight: .bold))
-                    .foregroundColor((vm.storageTarget == .usb && vm.activeUsb != nil) ? Color(hex: 0x08101C) : KtvTheme.textSecondary)
+                    .foregroundColor((vm.storageTarget == .usb && vm.activeUsb != nil) ? KtvTheme.onCyanText : KtvTheme.textSecondary)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background((vm.storageTarget == .usb && vm.activeUsb != nil) ? KtvTheme.neonCyan : KtvTheme.surfaceElevated)
@@ -114,11 +114,11 @@ struct OnlineSearchView: View {
                         } label: {
                             Text(q)
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.white)
+                                .foregroundColor(KtvTheme.textPrimary)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background(KtvTheme.surface)
-                                .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                                .overlay(Capsule().stroke(KtvTheme.borderSubtle, lineWidth: 1))
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -147,7 +147,7 @@ struct OnlineSearchView: View {
                         .foregroundColor(KtvTheme.neonPink.opacity(0.6))
                     Text("输入歌名或点上方热门金曲开始搜歌")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                     Text("联网即可无损缓存 1080P/720P MV + 封面 + 同步歌词，断网也能离线畅唱")
                         .font(.system(size: 13))
                         .foregroundColor(KtvTheme.textSecondary)
@@ -233,7 +233,7 @@ private struct OnlineTrackCard: View {
                         }
                         Text(track.cleanTitle)
                             .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(KtvTheme.textPrimary)
                             .lineLimit(1)
                     }
                     Text(track.title)
@@ -330,7 +330,7 @@ private struct OnlineTrackCard: View {
         }
         .padding(12)
         .background(KtvTheme.surface)
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(KtvTheme.borderSubtle, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 }

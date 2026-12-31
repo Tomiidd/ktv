@@ -26,7 +26,7 @@ struct LocalLibraryView: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundColor(KtvTheme.textSecondary)
                     TextField("搜本地歌名 / 歌手 / 拼音首字母（如 ZJL、QT）", text: $vm.localFilter)
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                         .autocorrectionDisabled()
                     if !vm.localFilter.isEmpty {
                         Button {
@@ -66,7 +66,7 @@ struct LocalLibraryView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                         .padding(11)
                         .background(KtvTheme.surfaceElevated)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -134,7 +134,7 @@ struct LocalLibraryView: View {
                         .foregroundColor(KtvTheme.textSecondary.opacity(0.5))
                     Text(vm.songs.isEmpty ? "离线曲库还是空的" : "没有找到匹配的歌曲")
                         .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                     Text(vm.songs.isEmpty ? "去「联网搜歌」下载 MV，或插入 exFAT 格式 U 盘点「连接 U 盘」不占空间直接唱（与小米电视互通）" : "换个歌名、歌手或拼音首字母试试")
                         .font(.system(size: 14))
                         .foregroundColor(KtvTheme.textSecondary)
@@ -144,7 +144,7 @@ struct LocalLibraryView: View {
                             Button(action: onConnectUsb) {
                                 Label("连接 U 盘直接唱", systemImage: "externaldrive.badge.plus")
                                     .font(.system(size: 15, weight: .bold))
-                                    .foregroundColor(Color(hex: 0x08101C))
+                                    .foregroundColor(KtvTheme.onCyanText)
                                     .padding(.horizontal, 22)
                                     .padding(.vertical, 11)
                                     .background(KtvTheme.neonCyan)
@@ -239,7 +239,7 @@ private struct LocalSongCard: View {
 
                     Text(song.isUsbStorage ? "U盘" : "离线")
                         .font(.system(size: 10, weight: .heavy))
-                        .foregroundColor(song.isUsbStorage ? Color(hex: 0x08101C) : .white)
+                        .foregroundColor(song.isUsbStorage ? KtvTheme.onCyanText : .white)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(song.isUsbStorage ? KtvTheme.neonCyan : KtvTheme.green.opacity(0.9))
@@ -250,7 +250,7 @@ private struct LocalSongCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(song.title)
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(isPlayingNow ? KtvTheme.neonCyan : .white)
+                        .foregroundColor(isPlayingNow ? KtvTheme.neonCyan : KtvTheme.textPrimary)
                         .lineLimit(1)
 
                     HStack(spacing: 8) {
@@ -331,7 +331,7 @@ private struct LocalSongCard: View {
         .background(KtvTheme.surface)
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(isPlayingNow ? KtvTheme.neonCyan : Color.white.opacity(0.08), lineWidth: isPlayingNow ? 1.5 : 1)
+                .stroke(isPlayingNow ? KtvTheme.neonCyan : KtvTheme.borderSubtle, lineWidth: isPlayingNow ? 1.5 : 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }

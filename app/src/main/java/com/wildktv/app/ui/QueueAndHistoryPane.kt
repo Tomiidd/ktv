@@ -47,7 +47,7 @@ fun QueueAndHistoryPane(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(16.dp))
                 .background(KtvSurface)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .border(1.dp, KtvBorderSubtle, RoundedCornerShape(16.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -57,7 +57,7 @@ fun QueueAndHistoryPane(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Default.QueueMusic, contentDescription = null, tint = KtvNeonPink)
-                    Text("已点歌曲队列（${queue.size}）", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("已点歌曲队列（${queue.size}）", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallPillButton(
@@ -101,12 +101,12 @@ fun QueueAndHistoryPane(
                                 modifier = Modifier
                                     .size(26.dp)
                                     .clip(CircleShape)
-                                    .background(if (index == 0) KtvNeonPink else Color.White.copy(alpha = 0.12f)),
+                                    .background(if (index == 0) KtvNeonPink else KtvBorderSubtle),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     "${index + 1}",
-                                    color = Color.White,
+                                    color = if (index == 0) Color.White else KtvTextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -115,7 +115,7 @@ fun QueueAndHistoryPane(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     item.title,
-                                    color = Color.White,
+                                    color = KtvTextPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -147,12 +147,12 @@ fun QueueAndHistoryPane(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(16.dp))
                 .background(KtvSurface)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .border(1.dp, KtvBorderSubtle, RoundedCornerShape(16.dp))
                 .padding(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = KtvGold)
-                Text("户外歌神高分榜", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("户外歌神高分榜", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
             }
 
             Spacer(Modifier.height(10.dp))
@@ -186,7 +186,7 @@ fun QueueAndHistoryPane(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     rec.songTitle,
-                                    color = Color.White,
+                                    color = KtvTextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,

@@ -185,6 +185,9 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     private val prefs = application.getSharedPreferences("wildktv_prefs", Context.MODE_PRIVATE)
 
+    private val _isLightTheme = MutableStateFlow(prefs.getBoolean("is_light_theme", false))
+    val isLightTheme: StateFlow<Boolean> = _isLightTheme.asStateFlow()
+
     private val _scoringMode = MutableStateFlow(
         runCatching {
             val saved = prefs.getString("scoring_mode", null)
@@ -692,6 +695,13 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 showToast(msg)
             }
         }
+    }
+
+    fun setLightTheme(light: Boolean) {
+        if (_isLightTheme.value == light) return
+        _isLightTheme.value = light
+        prefs.edit().putBoolean("is_light_theme", light).apply()
+        showToast(if (light) "已切换为清爽白皮肤" else "已切换为暗夜黑皮肤")
     }
 
     fun setScoringMode(mode: ScoringMode) {

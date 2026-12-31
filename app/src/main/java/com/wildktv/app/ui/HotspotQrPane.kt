@@ -39,6 +39,7 @@ import com.wildktv.app.ui.theme.*
 fun HotspotQrPane(
     isServerRunning: Boolean,
     hostUrls: List<String>,
+    isLightTheme: Boolean,
     scoringMode: ScoringMode,
     hasMicPermission: Boolean,
     storageTarget: StorageTarget,
@@ -54,6 +55,7 @@ fun HotspotQrPane(
     generateQr: (String) -> Bitmap?,
     onToggleServer: () -> Unit,
     onRefreshIp: () -> Unit,
+    onSelectLightTheme: (Boolean) -> Unit,
     onSelectScoringMode: (ScoringMode) -> Unit,
     onRequestMicPermission: () -> Unit,
     onSelectStorageTarget: (StorageTarget) -> Unit,
@@ -81,7 +83,7 @@ fun HotspotQrPane(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(16.dp))
                 .background(KtvSurface)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .border(1.dp, KtvBorderSubtle, RoundedCornerShape(16.dp))
                 .padding(14.dp)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -93,7 +95,7 @@ fun HotspotQrPane(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Default.QrCode2, contentDescription = null, tint = KtvNeonCyan)
-                    Text("户外多人扫码点歌", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("户外多人扫码点歌", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallPillButton("刷新IP", KtvSurfaceElevated, onClick = onRefreshIp)
@@ -140,13 +142,13 @@ fun HotspotQrPane(
                 Spacer(Modifier.height(24.dp))
                 Icon(Icons.Default.WifiTethering, contentDescription = null, tint = KtvGold, modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(8.dp))
-                Text("未检测到局域网/热点 IP", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("未检测到局域网/热点 IP", color = KtvTextPrimary, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
                 Text("请开启设备「个人热点」或连接 Wi-Fi，然后点击上方「刷新IP」。", color = KtvTextSecondary, fontSize = 12.sp)
             }
 
             Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            HorizontalDivider(color = KtvBorderSubtle)
             Spacer(Modifier.height(12.dp))
 
             // Optional Bilibili Account Login Card (Unlocks 1080P HD)
@@ -154,10 +156,10 @@ fun HotspotQrPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (biliAccount.isLoggedIn) Color(0xFF102A22) else KtvSurfaceElevated)
+                    .background(if (biliAccount.isLoggedIn) KtvSuccessBannerBg else KtvSurfaceElevated)
                     .border(
                         1.dp,
-                        if (biliAccount.isLoggedIn) KtvGreen.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                        if (biliAccount.isLoggedIn) KtvGreen.copy(alpha = 0.55f) else KtvBorderSubtle,
                         RoundedCornerShape(12.dp)
                     )
                     .padding(10.dp),
@@ -180,7 +182,7 @@ fun HotspotQrPane(
                         )
                         Text(
                             "B 站高清画质解锁（可选）",
-                            color = Color.White,
+                            color = KtvTextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -204,17 +206,115 @@ fun HotspotQrPane(
             }
         }
 
-        // Right: External USB Expansion Library + Scoring Engine & Speaker Setup
+        // Right: Theme Skin + External USB Expansion Library + Scoring Engine & Speaker Setup
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(16.dp))
                 .background(KtvSurface)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                .border(1.dp, KtvBorderSubtle, RoundedCornerShape(16.dp))
                 .padding(14.dp)
                 .verticalScroll(rememberScrollState())
         ) {
+            // --- Theme Skin Switch (Dark / Light) ---
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        if (isLightTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = null,
+                        tint = KtvGold
+                    )
+                    Text("界面皮肤（黑/白主题）", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
+                }
+                Text(
+                    if (isLightTheme) "当前：清爽白" else "当前：暗夜黑",
+                    color = KtvTextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val darkSelected = !isLightTheme
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (darkSelected) KtvNeonPink.copy(alpha = 0.18f) else KtvSurfaceElevated)
+                        .border(
+                            1.dp,
+                            if (darkSelected) KtvNeonPink else KtvBorderSubtle,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            focusedScale = 1.03f,
+                            onClick = { onSelectLightTheme(false) }
+                        )
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Default.DarkMode,
+                        contentDescription = null,
+                        tint = if (darkSelected) KtvNeonPink else KtvTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "暗夜黑皮肤",
+                        color = if (darkSelected) KtvTextPrimary else KtvTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isLightTheme) KtvNeonCyan.copy(alpha = 0.16f) else KtvSurfaceElevated)
+                        .border(
+                            1.dp,
+                            if (isLightTheme) KtvNeonCyan else KtvBorderSubtle,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .tvFocusable(
+                            shape = RoundedCornerShape(10.dp),
+                            focusedScale = 1.03f,
+                            onClick = { onSelectLightTheme(true) }
+                        )
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        Icons.Default.LightMode,
+                        contentDescription = null,
+                        tint = if (isLightTheme) KtvNeonCyan else KtvTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "清爽白皮肤",
+                        color = if (isLightTheme) KtvTextPrimary else KtvTextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = KtvBorderSubtle)
+            Spacer(Modifier.height(12.dp))
+
             // --- USB Storage & Expansion Library Card ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -223,7 +323,7 @@ fun HotspotQrPane(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Default.Usb, contentDescription = null, tint = KtvNeonCyan)
-                    Text("U 盘扩容曲库与存储设置", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("U 盘扩容曲库与存储设置", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (oplusOtgState.isSupported && activeUsbVolume == null) {
@@ -249,10 +349,10 @@ fun HotspotQrPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (activeUsbVolume != null) Color(0xFF0E2536) else KtvSurfaceElevated)
+                    .background(if (activeUsbVolume != null) KtvUsbBannerBg else KtvSurfaceElevated)
                     .border(
                         1.dp,
-                        if (activeUsbVolume != null) KtvNeonCyan.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f),
+                        if (activeUsbVolume != null) KtvNeonCyan.copy(alpha = 0.5f) else KtvBorderSubtle,
                         RoundedCornerShape(12.dp)
                     )
                     .padding(10.dp),
@@ -275,7 +375,7 @@ fun HotspotQrPane(
                 } else {
                     Text(
                         "未检测到外接 U 盘",
-                        color = Color.White,
+                        color = KtvTextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -306,7 +406,7 @@ fun HotspotQrPane(
                             .background(if (selected) KtvNeonCyan.copy(alpha = 0.18f) else KtvSurfaceElevated)
                             .border(
                                 1.dp,
-                                if (selected) KtvNeonCyan else Color.White.copy(alpha = 0.08f),
+                                if (selected) KtvNeonCyan else KtvBorderSubtle,
                                 RoundedCornerShape(10.dp)
                             )
                             .tvFocusable(
@@ -326,7 +426,7 @@ fun HotspotQrPane(
                         )
                         Text(
                             target.label,
-                            color = if (selected) Color.White else KtvTextSecondary,
+                            color = if (selected) KtvTextPrimary else KtvTextSecondary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -342,7 +442,7 @@ fun HotspotQrPane(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1A2438))
+                        .background(KtvWarnBannerBg)
                         .border(1.dp, KtvGold.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                         .padding(10.dp)
                 ) {
@@ -409,7 +509,7 @@ fun HotspotQrPane(
             }
 
             Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            HorizontalDivider(color = KtvBorderSubtle)
             Spacer(Modifier.height(12.dp))
 
             Row(
@@ -419,7 +519,7 @@ fun HotspotQrPane(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Default.GraphicEq, contentDescription = null, tint = KtvNeonPink)
-                    Text("实时评分模式设置", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("实时评分模式设置", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
                 }
                 if (!hasMicPermission) {
                     SmallPillButton("授权麦克风", KtvNeonPink, onClick = onRequestMicPermission)
@@ -437,10 +537,10 @@ fun HotspotQrPane(
                         .fillMaxWidth()
                         .padding(bottom = 8.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) KtvNeonPink.copy(alpha = 0.18f) else KtvSurfaceElevated)
+                        .background(if (selected) KtvNeonPink.copy(alpha = 0.16f) else KtvSurfaceElevated)
                         .border(
                             1.dp,
-                            if (selected) KtvNeonPink else Color.White.copy(alpha = 0.08f),
+                            if (selected) KtvNeonPink else KtvBorderSubtle,
                             RoundedCornerShape(12.dp)
                         )
                         .tvFocusable(
@@ -458,7 +558,7 @@ fun HotspotQrPane(
                     )
                     Spacer(Modifier.width(6.dp))
                     Column {
-                        Text(mode.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(mode.label, color = KtvTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Text(mode.desc, color = KtvTextSecondary, fontSize = 11.sp)
                     }
                 }
@@ -471,7 +571,7 @@ fun HotspotQrPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF102033))
+                    .background(KtvGuideBannerBg)
                     .border(1.dp, KtvNeonCyan.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                     .padding(10.dp)
             ) {
@@ -481,7 +581,7 @@ fun HotspotQrPane(
                     "1. 伴奏：手机蓝牙连音响（或用 3.5mm 耳机孔插 AUX 线，零延迟更稳）。\n" +
                         "2. 人声：2 支无线话筒直连音响内部混响芯片，与音乐一起从大喇叭放出来。\n" +
                         "3. 伴奏切换：播放页点底部「原唱 / 纯伴奏」一键无缝切换双轨伴奏。",
-                    color = Color(0xFFCBD5E1),
+                    color = KtvTextSecondary,
                     fontSize = 11.sp,
                     lineHeight = 16.sp
                 )
@@ -501,7 +601,7 @@ fun HotspotQrPane(
             title = {
                 Text(
                     "手机 B 站扫码登录（解锁 1080P）",
-                    color = Color.White,
+                    color = KtvTextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp
                 )
@@ -567,7 +667,7 @@ fun HotspotQrPane(
                         )
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text("取消", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("取消", color = KtvTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             },
             confirmButton = {

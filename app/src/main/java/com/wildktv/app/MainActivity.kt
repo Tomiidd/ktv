@@ -20,6 +20,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -119,7 +122,15 @@ class MainActivity : ComponentActivity() {
         registerUsbReceivers()
 
         setContent {
-            WildKtvTheme {
+            val isLightTheme by viewModel.isLightTheme.collectAsState()
+            LaunchedEffect(isLightTheme, useLandscapeConsole, isPhoneLandscapePlayer) {
+                if (!useLandscapeConsole && !isPhoneLandscapePlayer) {
+                    val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+                    insetsController.isAppearanceLightStatusBars = isLightTheme
+                    insetsController.isAppearanceLightNavigationBars = isLightTheme
+                }
+            }
+            WildKtvTheme(isLightTheme = isLightTheme) {
                 val onImportLocal = {
                     localVideoPicker.launch(arrayOf("video/*", "audio/*"))
                 }
@@ -276,8 +287,9 @@ class MainActivity : ComponentActivity() {
 
     private fun showSystemBars() {
         val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-        insetsController.isAppearanceLightStatusBars = false
-        insetsController.isAppearanceLightNavigationBars = false
+        val lightBars = viewModel.isLightTheme.value
+        insetsController.isAppearanceLightStatusBars = lightBars
+        insetsController.isAppearanceLightNavigationBars = lightBars
         insetsController.show(WindowInsetsCompat.Type.systemBars())
     }
 }

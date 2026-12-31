@@ -216,7 +216,7 @@ fun OnlineSearchPane(
                     .background(if (savingToUsb) KtvNeonCyan.copy(alpha = 0.18f) else KtvSurfaceElevated)
                     .border(
                         1.dp,
-                        if (savingToUsb) KtvNeonCyan.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.12f),
+                        if (savingToUsb) KtvNeonCyan.copy(alpha = 0.6f) else KtvBorderSubtle,
                         RoundedCornerShape(16.dp)
                     )
                     .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -248,7 +248,7 @@ fun OnlineSearchPane(
                 ) {
                     Text(
                         cat.label,
-                        color = if (selected) Color(0xFF04121D) else Color.White,
+                        color = if (selected) (if (isKtvLightTheme) Color.White else Color(0xFF04121D)) else KtvTextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -263,11 +263,11 @@ fun OnlineSearchPane(
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))
                         .background(KtvSurface)
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .border(1.dp, KtvBorderSubtle, RoundedCornerShape(16.dp))
                         .tvFocusable(shape = RoundedCornerShape(16.dp), onClick = { onSearch(kw) })
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
-                    Text(kw, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+                    Text(kw, color = KtvTextPrimary, fontSize = 12.sp)
                 }
             }
         }
@@ -281,7 +281,7 @@ fun OnlineSearchPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (first.isFailed) Color(0xFF3A1628) else KtvSurfaceElevated)
+                    .background(if (first.isFailed) KtvWarnBannerBg else KtvSurfaceElevated)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -300,7 +300,7 @@ fun OnlineSearchPane(
                             "正在缓存 ${activeDownloads.size} 首：${first.title}（${first.statusText}）"
                         },
                         fontSize = 12.sp,
-                        color = if (first.isFailed) KtvGold else Color.White,
+                        color = if (first.isFailed) KtvGold else KtvTextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -342,7 +342,7 @@ fun OnlineSearchPane(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.WifiOff, contentDescription = null, tint = KtvGold, modifier = Modifier.size(44.dp))
                         Spacer(Modifier.height(8.dp))
-                        Text("当前处于离线状态", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("当前处于离线状态", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
                         Spacer(Modifier.height(4.dp))
                         Text("请切换左侧「离线曲库」直接播放本地缓存的 KTV MV", fontSize = 13.sp, color = KtvTextSecondary)
                     }
@@ -373,7 +373,7 @@ fun OnlineSearchPane(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.CloudDownload, contentDescription = null, tint = KtvNeonCyan, modifier = Modifier.size(48.dp))
                         Spacer(Modifier.height(10.dp))
-                        Text("输入歌名或点击上方「热唱」标签立即搜歌", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("输入歌名或点击上方「热唱」标签立即搜歌", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = KtvTextPrimary)
                         Spacer(Modifier.height(4.dp))
                         Text("支持在线直接唱，或一键下载 MV + 歌词永久离线缓存，户外断网也能唱！", fontSize = 12.sp, color = KtvTextSecondary)
                     }
@@ -553,10 +553,10 @@ private fun OnlineTrackCard(
             .fillMaxWidth()
             .onFocusChanged { hasChildFocus = it.hasFocus }
             .clip(RoundedCornerShape(14.dp))
-            .background(if (hasChildFocus) Color(0xFF281F4D) else KtvSurface)
+            .background(if (hasChildFocus) KtvCardFocusedBg else KtvSurface)
             .border(
                 width = if (hasChildFocus) 2.5.dp else 1.dp,
-                color = if (hasChildFocus) TvFocusHighlightColor.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.08f),
+                color = if (hasChildFocus) TvFocusHighlightColor.copy(alpha = 0.92f) else KtvBorderSubtle,
                 shape = RoundedCornerShape(14.dp)
             )
             .padding(10.dp),
@@ -603,7 +603,7 @@ private fun OnlineTrackCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 track.cleanTitle,
-                color = Color.White,
+                color = KtvTextPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

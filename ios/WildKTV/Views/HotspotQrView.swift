@@ -12,7 +12,7 @@ struct HotspotQrView: View {
                 VStack(spacing: 16) {
                     Text("手机扫码点歌台")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
 
                     if let qr = KtvHttpServer.generateQrImage(content: vm.remoteUrl, scale: 10) {
                         Image(uiImage: qr)
@@ -56,7 +56,7 @@ struct HotspotQrView: View {
                             ForEach(vm.hostIps, id: \.self) { ip in
                                 Text("http://\(ip):\(vm.serverPort)")
                                     .font(.system(size: 12, design: .monospaced))
-                                    .foregroundColor(.white.opacity(0.85))
+                                    .foregroundColor(KtvTheme.textPrimary.opacity(0.88))
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -71,19 +71,68 @@ struct HotspotQrView: View {
                 .overlay(RoundedRectangle(cornerRadius: 18).stroke(KtvTheme.neonCyan.opacity(0.35), lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 18))
 
-                // Right: USB Storage Card + Scoring Mode + Setup Guide
+                // Right: Theme Skin + USB Storage Card + Scoring Mode + Setup Guide
                 VStack(alignment: .leading, spacing: 16) {
+                    // Theme Skin Switch (Dark / Light)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("界面皮肤（黑/白主题）", systemImage: vm.isLightTheme ? "sun.max.fill" : "moon.stars.fill")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(KtvTheme.textPrimary)
+                            Spacer()
+                            Text(vm.isLightTheme ? "当前：清爽白" : "当前：暗夜黑")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(KtvTheme.textSecondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                vm.setLightTheme(false)
+                            } label: {
+                                Label("暗夜黑皮肤", systemImage: "moon.stars.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(!vm.isLightTheme ? .white : KtvTheme.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .fill(!vm.isLightTheme ? AnyShapeStyle(KtvTheme.pinkVioletGradient) : AnyShapeStyle(KtvTheme.surfaceElevated))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                vm.setLightTheme(true)
+                            } label: {
+                                Label("清爽白皮肤", systemImage: "sun.max.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(vm.isLightTheme ? KtvTheme.onCyanText : KtvTheme.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 10)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .fill(vm.isLightTheme ? AnyShapeStyle(KtvTheme.neonCyan) : AnyShapeStyle(KtvTheme.surfaceElevated))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(18)
+                    .background(KtvTheme.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(KtvTheme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+
                     // TV-aligned USB Expansion & Storage Settings Card
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Label("U 盘扩容曲库与存储设置", systemImage: "externaldrive.fill")
                                 .font(.system(size: 17, weight: .bold))
-                                .foregroundColor(.white)
+                                .foregroundColor(KtvTheme.textPrimary)
                             Spacer()
                             if vm.activeUsb != nil {
                                 Text("已连接 · 即插即唱")
                                     .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(Color(hex: 0x08101C))
+                                    .foregroundColor(KtvTheme.onCyanText)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 4)
                                     .background(KtvTheme.neonCyan)
@@ -115,7 +164,7 @@ struct HotspotQrView: View {
                             Button(action: onConnectUsb) {
                                 Label(vm.activeUsb == nil ? "连接 U 盘" : "更换 U 盘目录", systemImage: "externaldrive.badge.plus")
                                     .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(Color(hex: 0x08101C))
+                                    .foregroundColor(KtvTheme.onCyanText)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 9)
                                     .background(KtvTheme.neonCyan)
@@ -129,7 +178,7 @@ struct HotspotQrView: View {
                             } label: {
                                 Label(vm.isScanningUsb ? "扫描中..." : "重新扫描", systemImage: "arrow.clockwise")
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(KtvTheme.textPrimary)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 9)
                                     .background(KtvTheme.surfaceElevated)
@@ -226,7 +275,7 @@ struct HotspotQrView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("K 歌实时评分模式")
                             .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(KtvTheme.textPrimary)
 
                         ForEach(ScoringMode.allCases) { mode in
                             let selected = vm.scoringMode == mode
@@ -240,7 +289,7 @@ struct HotspotQrView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(mode.label)
                                             .font(.system(size: 15, weight: .bold))
-                                            .foregroundColor(.white)
+                                            .foregroundColor(KtvTheme.textPrimary)
                                         Text(mode.desc)
                                             .font(.system(size: 12))
                                             .foregroundColor(KtvTheme.textSecondary)
@@ -257,13 +306,14 @@ struct HotspotQrView: View {
                     }
                     .padding(18)
                     .background(KtvTheme.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(KtvTheme.borderSubtle, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 16))
 
                     // Setup & Interop Tips
                     VStack(alignment: .leading, spacing: 10) {
                         Text("使用与曲库互通说明")
                             .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(KtvTheme.textPrimary)
 
                         tipRow(icon: "wifi", color: KtvTheme.neonCyan, text: "多人扫码点歌：好友手机连同一 Wi-Fi（或连同一手机热点），微信/浏览器扫码即可选离线歌、联网搜歌缓存、切歌、切换原伴唱并发送大屏弹幕。")
                         tipRow(icon: "hifispeaker.fill", color: KtvTheme.neonPink, text: "iPad 9 音响接法：直接通过 3.5mm AUX 音频线或蓝牙连接户外 K 歌音响，无线话筒直连音响硬件混响，零延迟输出伴奏+双人声。")

@@ -56,13 +56,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.wildktv.app.ui.theme.KtvBorderSubtle
+import com.wildktv.app.ui.theme.KtvFocusHighlight
 import com.wildktv.app.ui.theme.KtvGold
 import com.wildktv.app.ui.theme.KtvSurface
+import com.wildktv.app.ui.theme.KtvTextPrimary
 import com.wildktv.app.ui.theme.KtvTextSecondary
+import com.wildktv.app.ui.theme.isKtvLightTheme
 import kotlinx.coroutines.delay
 
-/** High-luminance electric yellow for unmistakable living-room TV remote focus visibility. */
-val TvFocusHighlightColor = Color(0xFFFFEA00)
+/** High-contrast focus color: electric yellow on dark skin, vivid blaze orange on light skin. */
+val TvFocusHighlightColor: Color get() = KtvFocusHighlight
 
 /**
  * Adds unmistakable TV remote D-pad focus highlight (electric yellow outer border + crisp white
@@ -100,7 +104,7 @@ fun Modifier.tvFocusable(
                 val outerPx = focusBorderWidth.toPx()
                 val innerPx = 1.5.dp.toPx()
                 val outline = shape.createOutline(size, layoutDirection, this)
-                drawOutline(outline, color = Color.White.copy(alpha = 0.22f))
+                drawOutline(outline, color = (if (isKtvLightTheme) focusBorderColor else Color.White).copy(alpha = 0.18f))
                 drawOutline(outline, color = focusBorderColor, style = Stroke(width = outerPx))
                 val insetPx = (outerPx * 0.7f).coerceAtMost(minOf(size.width, size.height) * 0.25f)
                 if (insetPx > 0f && size.width > insetPx * 2f && size.height > insetPx * 2f) {
@@ -258,8 +262,10 @@ fun TvSearchTextField(
             ),
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = KtvTextPrimary,
+                unfocusedTextColor = KtvTextPrimary,
                 focusedBorderColor = accentColor,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                unfocusedBorderColor = KtvBorderSubtle,
                 focusedContainerColor = KtvSurface,
                 unfocusedContainerColor = KtvSurface
             )
@@ -288,7 +294,7 @@ fun TvSearchTextField(
                     }
                     .clip(RoundedCornerShape(14.dp))
                     .background(KtvSurface)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .border(1.dp, KtvBorderSubtle, RoundedCornerShape(14.dp))
                     .tvFocusable(
                         shape = RoundedCornerShape(14.dp),
                         focusedScale = 1.015f,
@@ -301,7 +307,7 @@ fun TvSearchTextField(
                 Icon(Icons.Default.Search, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
                 Text(
                     text = value.ifBlank { placeholder },
-                    color = if (value.isBlank()) KtvTextSecondary else Color.White,
+                    color = if (value.isBlank()) KtvTextSecondary else KtvTextPrimary,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

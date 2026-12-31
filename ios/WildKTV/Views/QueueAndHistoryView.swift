@@ -10,7 +10,7 @@ struct QueueAndHistoryView: View {
                 HStack(spacing: 10) {
                     Text("已点歌单 (\(vm.queue.count))")
                         .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
 
                     Spacer()
 
@@ -23,7 +23,7 @@ struct QueueAndHistoryView: View {
                             Text(vm.isLoopEnabled ? "离线随机循环: 开" : "离线随机循环")
                         }
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(vm.isLoopEnabled ? Color(hex: 0x08101C) : KtvTheme.neonCyan)
+                        .foregroundColor(vm.isLoopEnabled ? KtvTheme.onCyanText : KtvTheme.neonCyan)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(vm.isLoopEnabled ? KtvTheme.neonCyan : KtvTheme.surfaceElevated)
@@ -68,7 +68,7 @@ struct QueueAndHistoryView: View {
                             .foregroundColor(vm.isLoopEnabled ? KtvTheme.neonCyan : KtvTheme.textSecondary.opacity(0.5))
                         Text(vm.isLoopEnabled ? "离线随机循环运行中" : "当前点歌队列为空")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(KtvTheme.textPrimary)
                         Text(vm.isLoopEnabled ? "你或好友随时点的新歌都会自动优先插播，播完后再无缝继续随机循环" : "去离线曲库、联网搜歌或微信扫码点几首歌吧")
                             .font(.system(size: 13))
                             .foregroundColor(KtvTheme.textSecondary)
@@ -90,7 +90,7 @@ struct QueueAndHistoryView: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(item.title)
                                             .font(.system(size: 15, weight: .bold))
-                                            .foregroundColor(.white)
+                                            .foregroundColor(KtvTheme.textPrimary)
                                             .lineLimit(1)
                                         Text("\(item.artist) · \(item.orderedBy)")
                                             .font(.system(size: 12))
@@ -129,7 +129,7 @@ struct QueueAndHistoryView: View {
                                 }
                                 .padding(12)
                                 .background(KtvTheme.surface)
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(KtvTheme.borderSubtle, lineWidth: 1))
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                             }
                         }
@@ -148,7 +148,7 @@ struct QueueAndHistoryView: View {
                         .foregroundColor(KtvTheme.gold)
                     Text("歌神高分榜")
                         .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                     Spacer()
                 }
 
@@ -160,7 +160,7 @@ struct QueueAndHistoryView: View {
                             .foregroundColor(KtvTheme.gold.opacity(0.5))
                         Text("还没有评分记录")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(KtvTheme.textPrimary)
                         Text("唱完一首歌后会自动生成 SSS / SS / S 战报并上榜")
                             .font(.system(size: 12))
                             .foregroundColor(KtvTheme.textSecondary)
@@ -181,7 +181,7 @@ struct QueueAndHistoryView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(rec.songTitle)
                                             .font(.system(size: 14, weight: .bold))
-                                            .foregroundColor(.white)
+                                            .foregroundColor(KtvTheme.textPrimary)
                                             .lineLimit(1)
                                         Text("音准\(rec.pitchScore) · 节奏\(rec.rhythmScore) · \(rec.scoringMode)")
                                             .font(.system(size: 11))

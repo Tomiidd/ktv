@@ -43,6 +43,7 @@ struct MainView: View {
 
             if vm.showPlayerOverlay && !vm.nowPlaying.songId.isEmpty {
                 PlayerOverlayView(vm: vm)
+                    .preferredColorScheme(.dark)
                     .transition(.opacity)
                     .zIndex(20)
             }
@@ -66,7 +67,7 @@ struct MainView: View {
                     Spacer()
                     Text(toast)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color(hex: 0x08101C))
+                        .foregroundColor(KtvTheme.onCyanText)
                         .padding(.horizontal, 22)
                         .padding(.vertical, 11)
                         .background(KtvTheme.neonCyan)
@@ -170,7 +171,7 @@ struct MainView: View {
                         }
                         Text(vm.nowPlaying.title)
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(KtvTheme.textPrimary)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -249,7 +250,7 @@ struct MainView: View {
                 } else if vm.activeUsb != nil {
                     Label("U盘已连（\(vm.usbSongCount)首）", systemImage: "externaldrive.fill.badge.checkmark")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color(hex: 0x08101C))
+                        .foregroundColor(KtvTheme.onCyanText)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(KtvTheme.neonCyan)
@@ -327,7 +328,7 @@ private struct BiliLoginModal: View {
                 HStack {
                     Text(vm.biliAccount.isLoggedIn ? "B 站账号状态" : "B 站扫码登录（解锁 1080P 超清）")
                         .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                     Spacer()
                     Button {
                         vm.closeBiliLoginModal()
@@ -346,7 +347,7 @@ private struct BiliLoginModal: View {
                             .foregroundColor(KtvTheme.green)
                         Text("已登录：\(vm.biliAccount.uname)")
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundColor(.white)
+                            .foregroundColor(KtvTheme.textPrimary)
                         Text("后续缓存 MV 将自动优先拉取 1080P 高清画质")
                             .font(.system(size: 14))
                             .foregroundColor(KtvTheme.textSecondary)
@@ -400,7 +401,7 @@ private struct BiliLoginModal: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
                     .background(KtvTheme.surfaceElevated)
-                    .foregroundColor(.white)
+                    .foregroundColor(KtvTheme.textPrimary)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             }
@@ -438,7 +439,7 @@ private struct ScoreCelebrationModal: View {
 
                 Text(summary.songTitle)
                     .font(.system(size: 22, weight: .heavy))
-                    .foregroundColor(.white)
+                    .foregroundColor(KtvTheme.textPrimary)
                     .lineLimit(1)
 
                 HStack(alignment: .lastTextBaseline, spacing: 18) {
@@ -447,7 +448,7 @@ private struct ScoreCelebrationModal: View {
                         .foregroundColor(rankColor)
                     Text("\(summary.totalScore) 分")
                         .font(.system(size: 40, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(KtvTheme.textPrimary)
                 }
 
                 Text(summary.comment)
@@ -485,7 +486,7 @@ private struct ScoreCelebrationModal: View {
         VStack(spacing: 4) {
             Text(value)
                 .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.white)
+                .foregroundColor(KtvTheme.textPrimary)
             Text(title)
                 .font(.system(size: 12))
                 .foregroundColor(KtvTheme.textSecondary)

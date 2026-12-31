@@ -27,6 +27,7 @@ final class KtvViewModel: ObservableObject {
     @Published var isScanningUsb: Bool = false
     @Published var isMigratingToUsb: Bool = false
     @Published var migrationStatus: String = ""
+    @Published var isLightTheme: Bool = false
     @Published var queue: [QueueItem] = []
     @Published var scores: [ScoreRecord] = []
     @Published var sortOrder: LibrarySortOrder = .byTime
@@ -150,6 +151,7 @@ final class KtvViewModel: ObservableObject {
     private func loadInitialData() {
         localSongs = store.loadSongs()
         storageTarget = store.loadSavedStorageTarget()
+        isLightTheme = UserDefaults.standard.bool(forKey: "wildktv_light_theme_v1")
         queue = store.loadQueue()
         scores = store.loadScores()
         nextQueueId = (queue.map { $0.queueId }.max() ?? 0) + 1
@@ -801,6 +803,13 @@ final class KtvViewModel: ObservableObject {
         }
         let secStr = String(format: "%+.1fs", Double(updated) / 1000.0)
         showToast("歌词偏移：\(secStr)")
+    }
+
+    func setLightTheme(_ light: Bool) {
+        guard isLightTheme != light else { return }
+        isLightTheme = light
+        UserDefaults.standard.set(light, forKey: "wildktv_light_theme_v1")
+        showToast(light ? "已切换为清爽白皮肤" : "已切换为暗夜黑皮肤")
     }
 
     func setScoringMode(_ mode: ScoringMode) {
