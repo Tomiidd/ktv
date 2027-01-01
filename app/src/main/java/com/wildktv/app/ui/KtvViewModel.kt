@@ -1408,7 +1408,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         val msg = when {
             mode == VocalMode.ORIGINAL -> "已切回：原唱领唱"
             hasAi -> "已切换：双轨 100% 纯伴奏"
-            else -> "已切换：实时消原音（点「3秒配纯伴奏」可对齐无损纯伴奏）"
+            else -> "已切换：消原音伴唱"
         }
         showToast(msg)
     }

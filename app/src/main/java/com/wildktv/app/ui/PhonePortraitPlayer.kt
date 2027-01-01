@@ -1,6 +1,9 @@
 package com.wildktv.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,13 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -28,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.wildktv.app.audio.LiveScoringState
@@ -346,18 +351,17 @@ fun PhonePortraitPlayer(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (nowPlaying.showLyricsOverlay && nowPlaying.lyrics.isNotEmpty()) {
-                    PhoneCenteredScrollingLyrics(
-                        lyrics = nowPlaying.lyrics,
-                        playbackPositionMsFlow = playbackPositionMsFlow,
-                        isPlaying = nowPlaying.isPlaying,
-                        lyricsOffsetMs = nowPlaying.lyricsOffsetMs,
-                        maxUpcomingLines = if (isLyricsFocus) 4 else 2,
-                        showPrevLine = isLyricsFocus,
-                        onTapLineToSync = onAlignLyricsToLine,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
+                    key(nowPlaying.songId) {
+                        PhoneCenteredScrollingLyrics(
+                            lyrics = nowPlaying.lyrics,
+                            playbackPositionMsFlow = playbackPositionMsFlow,
+                            lyricsOffsetMs = nowPlaying.lyricsOffsetMs,
+                            onTapLineToSync = onAlignLyricsToLine,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        )
+                    }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = "刚唱到哪句就点哪句对齐 · 当前偏移 ${String.format("%+.1fs", nowPlaying.lyricsOffsetMs / 1000f)}",
@@ -437,29 +441,6 @@ fun PhonePortraitPlayer(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
-                }
-
-                // Optional 3-second pure backing fetcher for offline songs without backing track
-                if (!nowPlaying.hasAiBacking && nowPlaying.isOfflineFile) {
-                    val sepProgress = if (aiState?.songId == nowPlaying.songId && !aiState.isFailed) {
-                        "正在匹配纯伴奏 ${(aiState.progress * 100).toInt()}%..."
-                    } else null
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (sepProgress != null) Color(0xFFD97706) else Color(0xFF0284C7))
-                            .clickable(enabled = sepProgress == null, onClick = onTriggerAiSeparate)
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = sepProgress ?: "⚡ 3 秒自动配纯伴奏音轨",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                 }
 
                 // 2x2 Tactile Controls
@@ -733,175 +714,106 @@ private fun formatTimeMs(ms: Long): String {
 }
 
 /**
- * Quanmin-KGe style centered multi-line scrolling karaoke lyrics for phone portrait screens:
- * - 60fps interpolated position between 10Hz player ticks for silky smooth color-wipe
- * - Active line centered, bold, glowing warm-gold highlight wipe
- * - Upcoming 3-4 lines below smoothly fading in alpha
- * - Tap ANY line to snap lyrics sync offset instantaneously to current playback position
+ * Smooth 5-line vertically translating lyrics view for phone portrait screens:
+ * - Strictly displays 5 lines inside a clipped viewport, with the currently singing line centered at row 3
+ * - Continuous GPU-accelerated vertical glide (translationY) instead of discrete line-jumping
+ * - Whole-line bold highlight on the active line (no word-by-word wiping)
+ * - Tap any line to sync offset instantaneously
  */
 @Composable
 private fun PhoneCenteredScrollingLyrics(
     lyrics: List<LyricLine>,
     playbackPositionMsFlow: StateFlow<Long>,
-    isPlaying: Boolean,
     lyricsOffsetMs: Long,
-    maxUpcomingLines: Int,
-    showPrevLine: Boolean,
     onTapLineToSync: (Long, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val anchorPosMs by playbackPositionMsFlow.collectAsState()
-    var smoothPosMs by remember { mutableLongStateOf(anchorPosMs) }
-
-    LaunchedEffect(anchorPosMs, isPlaying) {
-        smoothPosMs = anchorPosMs
-        if (!isPlaying) return@LaunchedEffect
-        val baseFrameMs = withFrameMillis { it }
-        while (true) {
-            val nowFrameMs = withFrameMillis { it }
-            val delta = (nowFrameMs - baseFrameMs).coerceIn(0L, 220L)
-            smoothPosMs = anchorPosMs + delta
-        }
-    }
-
-    val adjustedMs = smoothPosMs + lyricsOffsetMs
+    val rawPosMs by playbackPositionMsFlow.collectAsState()
+    val adjustedMs = rawPosMs + lyricsOffsetMs
     val rawActiveIdx = remember(lyrics, adjustedMs) {
         LyricsParser.findActiveLineIndex(lyrics, adjustedMs)
     }
     val activeIdx = rawActiveIdx.coerceAtLeast(0)
     val isBeforeFirst = rawActiveIdx < 0
 
-    val activeHighlight = if (isKtvLightTheme) Color(0xFFD97706) else Color(0xFFFFD166)
-    val activeBaseColor = if (isKtvLightTheme) Color(0xFF0F172A).copy(alpha = 0.34f) else Color.White.copy(alpha = 0.42f)
+    val animatedIndex by animateFloatAsState(
+        targetValue = activeIdx.toFloat(),
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "phoneLyricGlide"
+    )
+
+    val activeColor = if (isKtvLightTheme) Color(0xFFB45309) else Color(0xFFFFD166)
     val activeGlow = remember(isKtvLightTheme) {
         Shadow(
-            color = if (isKtvLightTheme) Color(0x55D97706) else Color(0xBBFFB703),
+            color = if (isKtvLightTheme) Color(0x33D97706) else Color(0x88FFB703),
             offset = Offset.Zero,
-            blurRadius = 14f
+            blurRadius = 10f
         )
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.Center
     ) {
-        // Optional previous line faded out above
-        if (showPrevLine && !isBeforeFirst && activeIdx > 0) {
-            val prev = lyrics[activeIdx - 1]
-            Text(
-                text = prev.text,
-                color = KtvTextSecondary.copy(alpha = 0.32f),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onTapLineToSync(prev.startMs, prev.text) }
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            )
-        }
+        val rowHeight = (maxHeight / 5f).coerceIn(30.dp, 54.dp)
+        val rowHeightPx = with(LocalDensity.current) { rowHeight.toPx() }
+        val baseFontSp = if (rowHeight >= 44.dp) 18.sp else 15.sp
 
-        // Active centered karaoke line with pixel-accurate 60fps single- & multi-line character sweep
-        val activeLine = lyrics.getOrNull(activeIdx)
-        if (activeLine != null) {
-            val charProg = if (isBeforeFirst) 0f else LyricsParser.charProgress(activeLine, adjustedMs)
-            val textLen = activeLine.text.length
-            var layoutResult by remember(activeLine.text) { mutableStateOf<TextLayoutResult?>(null) }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onTapLineToSync(activeLine.startMs, activeLine.text) }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box {
-                    Text(
-                        text = activeLine.text,
-                        color = activeBaseColor,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        onTextLayout = { layoutResult = it }
-                    )
-                    if (charProg > 0f && textLen > 0) {
-                        Text(
-                            text = activeLine.text,
-                            color = activeHighlight,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            style = TextStyle(shadow = activeGlow),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.drawWithContent {
-                                val lr = layoutResult
-                                if (charProg >= textLen.toFloat()) {
-                                    this@drawWithContent.drawContent()
-                                } else if (lr != null && lr.layoutInput.text.length == textLen) {
-                                    val wholeIdx = kotlin.math.floor(charProg).toInt().coerceIn(0, textLen - 1)
-                                    val fracInChar = (charProg - wholeIdx).coerceIn(0f, 1f)
-                                    val curLineIdx = lr.getLineForOffset(wholeIdx)
-                                    for (l in 0 until curLineIdx) {
-                                        clipRect(
-                                            left = lr.getLineLeft(l) - 8f,
-                                            top = lr.getLineTop(l) - 6f,
-                                            right = lr.getLineRight(l) + 8f,
-                                            bottom = lr.getLineBottom(l) + 6f
-                                        ) {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                    }
-                                    val box = lr.getBoundingBox(wholeIdx)
-                                    val curRight = (box.left + (box.right - box.left) * fracInChar)
-                                        .coerceIn(lr.getLineLeft(curLineIdx), lr.getLineRight(curLineIdx))
-                                    clipRect(
-                                        left = lr.getLineLeft(curLineIdx) - 8f,
-                                        top = lr.getLineTop(curLineIdx) - 6f,
-                                        right = curRight,
-                                        bottom = lr.getLineBottom(curLineIdx) + 6f
-                                    ) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                } else {
-                                    val clamped = (charProg / textLen.toFloat()).coerceIn(0f, 1f)
-                                    clipRect(right = size.width * clamped) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(rowHeight * 5)
+                .clipToBounds(),
+            contentAlignment = Alignment.Center
+        ) {
+            val centerIdx = animatedIndex.roundToInt()
+            val minIdx = (centerIdx - 3).coerceAtLeast(0)
+            val maxIdx = (centerIdx + 3).coerceAtMost(lyrics.lastIndex)
+
+            for (i in minIdx..maxIdx) {
+                key(i) {
+                    val line = lyrics[i]
+                    val rel = i - animatedIndex
+                    val absDist = abs(rel)
+                    val isCurrent = !isBeforeFirst && i == activeIdx
+
+                    val lineAlpha = when {
+                        absDist <= 0.35f -> 1f
+                        absDist <= 1.25f -> 1f - ((absDist - 0.35f) / 0.9f) * 0.44f
+                        absDist <= 2.05f -> 0.56f - ((absDist - 1.25f) / 0.8f) * 0.28f
+                        absDist <= 2.55f -> (0.28f * (1f - (absDist - 2.05f) / 0.5f)).coerceAtLeast(0f)
+                        else -> 0f
+                    }
+                    val lineScale = 1.0f + (1f - absDist.coerceIn(0f, 1f)) * 0.16f
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.86f)
+                            .height(rowHeight)
+                            .graphicsLayer {
+                                translationY = rel * rowHeightPx
+                                scaleX = lineScale
+                                scaleY = lineScale
+                                alpha = lineAlpha
                             }
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onTapLineToSync(line.startMs, line.text) }
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = line.text,
+                            color = if (isCurrent) activeColor else KtvTextPrimary,
+                            fontSize = baseFontSp,
+                            fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Normal,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = if (isCurrent) TextStyle(shadow = activeGlow) else TextStyle.Default
                         )
                     }
                 }
             }
-        }
-
-        // Upcoming 3-4 lines progressively fading down (Quanmin KGe cadence)
-        val alphas = floatArrayOf(0.76f, 0.52f, 0.34f, 0.18f)
-        for (offset in 1..maxUpcomingLines) {
-            val nextLine = lyrics.getOrNull(activeIdx + offset) ?: break
-            val alpha = alphas[(offset - 1).coerceAtMost(alphas.lastIndex)]
-            val sizeSp = if (offset == 1) 19.sp else 17.sp
-            Text(
-                text = nextLine.text,
-                color = KtvTextPrimary.copy(alpha = alpha),
-                fontSize = sizeSp,
-                fontWeight = if (offset == 1) FontWeight.SemiBold else FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onTapLineToSync(nextLine.startMs, nextLine.text) }
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            )
         }
     }
 }

@@ -789,7 +789,7 @@ final class KtvViewModel: ObservableObject {
         nowPlaying.vocalMode = next
         player.setVocalMode(next)
         if next == .accompaniment && !nowPlaying.hasPureBacking {
-            showToast("已切至智能消音伴奏（可在曲库点「3秒配伴奏」升级原版纯伴奏）")
+            showToast("已切至智能消音伴奏")
         } else {
             showToast("已切换：\(next.label)")
         }

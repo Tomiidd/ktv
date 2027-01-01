@@ -447,7 +447,7 @@ private struct LiveScoringHud: View {
     }
 }
 
-// MARK: - KTV Dual-Line Alternating Color-Wipe Lyrics
+// MARK: - Smooth 5-Line Vertically Translating Lyrics (Active Centered at Row 3, Whole-Line Bold)
 
 private struct KtvDualLineLyricsView: View {
     let lyrics: [LyricLine]
@@ -455,61 +455,50 @@ private struct KtvDualLineLyricsView: View {
     let screenWidth: CGFloat
 
     var body: some View {
-        let activeIdx = LyricsParser.findActiveLineIndex(lyrics: lyrics, positionMs: positionMs)
-        let currentIdx = max(0, activeIdx)
-        let topIdx = (currentIdx % 2 == 0) ? currentIdx : (currentIdx + 1 < lyrics.count ? currentIdx + 1 : currentIdx)
-        let bottomIdx = (currentIdx % 2 == 1) ? currentIdx : (currentIdx + 1 < lyrics.count ? currentIdx + 1 : -1)
-        let fontSize = min(40, max(26, screenWidth * 0.036))
+        let rawActiveIdx = LyricsParser.findActiveLineIndex(lyrics: lyrics, positionMs: positionMs)
+        let activeIdx = max(0, rawActiveIdx)
+        let isBeforeFirst = rawActiveIdx < 0
+        let baseFontSize = min(26, max(18, screenWidth * 0.024))
+        let rowHeight = baseFontSize * 1.65
+        let minIdx = max(0, activeIdx - 3)
+        let maxIdx = min(lyrics.count - 1, activeIdx + 3)
 
-        VStack(spacing: 10) {
-            if topIdx >= 0 && topIdx < lyrics.count {
-                let line = lyrics[topIdx]
-                let isCurrent = (topIdx == activeIdx)
-                let progress: CGFloat = isCurrent ? LyricsParser.lineProgress(line: line, positionMs: positionMs) : 0
-                HStack {
-                    wipeText(line.text, progress: progress, isCurrent: isCurrent, fontSize: fontSize)
-                    Spacer()
-                }
-            }
-            if bottomIdx >= 0 && bottomIdx < lyrics.count {
-                let line = lyrics[bottomIdx]
-                let isCurrent = (bottomIdx == activeIdx)
-                let progress: CGFloat = isCurrent ? LyricsParser.lineProgress(line: line, positionMs: positionMs) : 0
-                HStack {
-                    Spacer()
-                    wipeText(line.text, progress: progress, isCurrent: isCurrent, fontSize: fontSize)
+        ZStack {
+            if minIdx <= maxIdx {
+                ForEach(minIdx...maxIdx, id: \.self) { idx in
+                    let line = lyrics[idx]
+                    let dist = abs(idx - activeIdx)
+                    let isCurrent = !isBeforeFirst && idx == activeIdx
+                    let opacity: Double = {
+                        switch dist {
+                        case 0: return 1.0
+                        case 1: return 0.56
+                        case 2: return 0.28
+                        default: return 0.0
+                        }
+                    }()
+
+                    Text(line.text)
+                        .font(.system(size: baseFontSize, weight: isCurrent ? .heavy : .regular))
+                        .foregroundColor(isCurrent ? KtvTheme.gold : .white)
+                        .shadow(color: .black.opacity(0.9), radius: 4, x: 1, y: 2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: rowHeight)
+                        .scaleEffect(isCurrent ? 1.16 : 0.96)
+                        .opacity(opacity)
+                        .offset(y: CGFloat(idx - activeIdx) * rowHeight)
                 }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(Color.black.opacity(0.42))
+        .frame(height: rowHeight * 5)
+        .clipped()
+        .animation(.easeInOut(duration: 0.42), value: activeIdx)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(Color.black.opacity(0.48))
         .clipShape(RoundedRectangle(cornerRadius: 16))
-    }
-
-    private func wipeText(_ text: String, progress: CGFloat, isCurrent: Bool, fontSize: CGFloat) -> some View {
-        Text(text)
-            .font(.system(size: fontSize, weight: .heavy))
-            .foregroundColor(Color.white.opacity(isCurrent ? 0.92 : 0.65))
-            .shadow(color: .black.opacity(0.9), radius: 4, x: 1, y: 2)
-            .overlay(
-                GeometryReader { g in
-                    Text(text)
-                        .font(.system(size: fontSize, weight: .heavy))
-                        .foregroundColor(KtvTheme.neonCyan)
-                        .shadow(color: KtvTheme.neonCyan.opacity(0.6), radius: 6)
-                        .frame(width: g.size.width, alignment: .leading)
-                        .mask(
-                            HStack(spacing: 0) {
-                                Rectangle()
-                                    .frame(width: g.size.width * progress)
-                                Spacer(minLength: 0)
-                            }
-                        )
-                }
-            )
-            .lineLimit(1)
-            .minimumScaleFactor(0.65)
     }
 }
 

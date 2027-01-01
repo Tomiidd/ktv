@@ -3,7 +3,9 @@ package com.wildktv.app.ui
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -23,7 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -33,7 +35,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -41,9 +43,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -567,17 +573,19 @@ fun PlayerOverlayScreen(
             }
         }
 
-        // 5. KTV Dual-Line Color-Wiping Lyrics Overlay
+        // 5. Smooth 5-Line Vertically Translating Lyrics Overlay (Active at Row 3, Whole-Line Bold)
         if (nowPlaying.showLyricsOverlay) {
             if (nowPlaying.lyrics.isNotEmpty()) {
-                KtvDualLineLyrics(
-                    lyrics = nowPlaying.lyrics,
-                    playbackPositionMsFlow = playbackPositionMsFlow,
-                    lyricsOffsetMs = nowPlaying.lyricsOffsetMs,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = if (showControls) 108.dp else 28.dp, start = 40.dp, end = 40.dp)
-                )
+                key(nowPlaying.songId) {
+                    KtvDualLineLyrics(
+                        lyrics = nowPlaying.lyrics,
+                        playbackPositionMsFlow = playbackPositionMsFlow,
+                        lyricsOffsetMs = nowPlaying.lyricsOffsetMs,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = if (showControls) 108.dp else 24.dp, start = 40.dp, end = 40.dp)
+                    )
+                }
             } else if (!nowPlaying.isLoading) {
                 Box(
                     modifier = Modifier
@@ -672,20 +680,6 @@ fun PlayerOverlayScreen(
                             onFocused = { touchControlsTimer() },
                             onClick = { touchControlsTimer(); onCycleVocalMode() }
                         )
-
-                        if (!nowPlaying.hasAiBacking && nowPlaying.isOfflineFile) {
-                            val sepProgress = if (aiState?.songId == nowPlaying.songId && !aiState.isFailed) {
-                                "${(aiState.progress * 100).toInt()}%"
-                            } else null
-                            SmallPillButton(
-                                text = sepProgress?.let { "配伴奏 $it" } ?: "3秒配纯伴奏",
-                                color = if (sepProgress != null) Color(0xFFD97706) else Color(0xFF0284C7),
-                                onFocused = { touchControlsTimer() }
-                            ) {
-                                touchControlsTimer()
-                                onTriggerAiSeparate()
-                            }
-                        }
                     }
 
                     // Right group: Lyrics toggle/offset + Scoring mode
@@ -928,107 +922,86 @@ internal fun KtvDualLineLyrics(
 ) {
     val rawPosMs by playbackPositionMsFlow.collectAsState()
     val positionMs = rawPosMs + lyricsOffsetMs
-    val activeIdx = remember(lyrics, positionMs) {
-        LyricsParser.findActiveLineIndex(lyrics, positionMs).coerceAtLeast(0)
+    val rawActiveIdx = remember(lyrics, positionMs) {
+        LyricsParser.findActiveLineIndex(lyrics, positionMs)
     }
-    val currentLine = lyrics.getOrNull(activeIdx) ?: return
-    val nextLine = lyrics.getOrNull(activeIdx + 1)
-    val progress = LyricsParser.lineProgress(currentLine, positionMs)
+    val activeIdx = rawActiveIdx.coerceAtLeast(0)
+    val isBeforeFirst = rawActiveIdx < 0
 
-    val topLine = if (activeIdx % 2 == 0) currentLine else nextLine
-    val bottomLine = if (activeIdx % 2 == 0) nextLine else currentLine
-    val topProgress = if (activeIdx % 2 == 0) progress else 0f
-    val bottomProgress = if (activeIdx % 2 == 1) progress else 0f
+    val animatedIndex by animateFloatAsState(
+        targetValue = activeIdx.toFloat(),
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "tvLyricGlide"
+    )
 
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val baseActiveSp = (screenHeightDp * 0.074f).coerceIn(25f, 44f)
-    val baseInactiveSp = (baseActiveSp * 0.76f).coerceIn(19f, 34f)
+    val rowHeight = (screenHeightDp * 0.068f).coerceIn(28f, 44f).dp
+    val rowHeightPx = with(LocalDensity.current) { rowHeight.toPx() }
+    val baseFontSp = (screenHeightDp * 0.042f).coerceIn(16f, 26f).sp
+    val lyricShadow = remember {
+        Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(1.5f, 1.5f), blurRadius = 6f)
+    }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black.copy(alpha = 0.46f))
-            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .background(Color.Black.copy(alpha = 0.50f))
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        val availWidthDp = maxWidth.value
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(rowHeight * 5)
+                .clipToBounds(),
+            contentAlignment = Alignment.Center
         ) {
-            if (topLine != null) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                    WipingLyricText(
-                        text = topLine.text,
-                        progressProvider = { topProgress },
-                        isActive = activeIdx % 2 == 0,
-                        baseSp = if (activeIdx % 2 == 0) baseActiveSp else baseInactiveSp,
-                        availableWidthDp = availWidthDp
-                    )
-                }
-            }
-            if (bottomLine != null) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    WipingLyricText(
-                        text = bottomLine.text,
-                        progressProvider = { bottomProgress },
-                        isActive = activeIdx % 2 == 1,
-                        baseSp = if (activeIdx % 2 == 1) baseActiveSp else baseInactiveSp,
-                        availableWidthDp = availWidthDp
-                    )
-                }
-            }
-        }
-    }
-}
+            val centerIdx = animatedIndex.roundToInt()
+            val minIdx = (centerIdx - 3).coerceAtLeast(0)
+            val maxIdx = (centerIdx + 3).coerceAtMost(lyrics.lastIndex)
 
-@Composable
-private fun WipingLyricText(
-    text: String,
-    progressProvider: () -> Float,
-    isActive: Boolean,
-    baseSp: Float,
-    availableWidthDp: Float
-) {
-    // Auto-scale down only if a very long lyric line would otherwise overflow the screen width
-    val visualUnits = remember(text) {
-        text.sumOf { ch -> if (ch.code > 127) 1.02 else 0.56 }.toFloat().coerceAtLeast(1f)
-    }
-    val fitSp = (availableWidthDp * 0.94f) / visualUnits
-    val fontSize = minOf(baseSp, fitSp).coerceAtLeast(16f).sp
-    val lyricShadow = remember {
-        Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(2f, 2f), blurRadius = 6f)
-    }
-    Box {
-        // Base white text with KTV drop shadow
-        Text(
-            text = text,
-            color = if (isActive) Color.White else Color.White.copy(alpha = 0.72f),
-            fontSize = fontSize,
-            fontWeight = FontWeight.ExtraBold,
-            style = TextStyle(shadow = lyricShadow),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        // Pixel-perfect horizontal color-wiping overlay (reads progress in Draw phase only)
-        if (isActive) {
-            Text(
-                text = text,
-                color = PlayerBrightCyan,
-                fontSize = fontSize,
-                fontWeight = FontWeight.ExtraBold,
-                style = TextStyle(shadow = lyricShadow),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.drawWithContent {
-                    val clamped = progressProvider().coerceIn(0f, 1f)
-                    if (clamped > 0f) {
-                        clipRect(right = size.width * clamped) {
-                            this@drawWithContent.drawContent()
-                        }
+            for (i in minIdx..maxIdx) {
+                key(i) {
+                    val line = lyrics[i]
+                    val rel = i - animatedIndex
+                    val absDist = abs(rel)
+                    val isCurrent = !isBeforeFirst && i == activeIdx
+
+                    val lineAlpha = when {
+                        absDist <= 0.35f -> 1f
+                        absDist <= 1.25f -> 1f - ((absDist - 0.35f) / 0.9f) * 0.44f
+                        absDist <= 2.05f -> 0.56f - ((absDist - 1.25f) / 0.8f) * 0.28f
+                        absDist <= 2.55f -> (0.28f * (1f - (absDist - 2.05f) / 0.5f)).coerceAtLeast(0f)
+                        else -> 0f
+                    }
+                    val lineScale = 1.0f + (1f - absDist.coerceIn(0f, 1f)) * 0.16f
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.86f)
+                            .height(rowHeight)
+                            .graphicsLayer {
+                                translationY = rel * rowHeightPx
+                                scaleX = lineScale
+                                scaleY = lineScale
+                                alpha = lineAlpha
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = line.text,
+                            color = if (isCurrent) Color(0xFFFFD166) else Color.White,
+                            fontSize = baseFontSp,
+                            fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.Normal,
+                            textAlign = TextAlign.Center,
+                            style = TextStyle(shadow = lyricShadow),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-            )
+            }
         }
     }
 }
