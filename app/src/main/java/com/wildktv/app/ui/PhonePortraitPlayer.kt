@@ -409,7 +409,7 @@ fun PhonePortraitPlayer(
                 }
             }
 
-            // 5. Bottom Senior Tactile Control Dock (Hero Vocal Switch + 2x2 Grid)
+            // 5. Bottom Senior Tactile Control Dock (Clean 2x2 Grid)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -418,31 +418,6 @@ fun PhonePortraitPlayer(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val isBacking = nowPlaying.vocalMode == VocalMode.ACCOMPANIMENT
-                val heroText = when {
-                    !isBacking -> "🎤 当前：原唱（点此切纯伴奏）"
-                    nowPlaying.hasAiBacking -> "🎙 当前：纯伴奏（点此切回原唱）"
-                    else -> "🎙 当前：消原音伴唱（点此切回原唱）"
-                }
-
-                // Hero Primary Action Button
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isBacking) PhoneCyanBrush else PhonePinkBrush)
-                        .clickable(onClick = onCycleVocalMode)
-                        .padding(vertical = 15.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = heroText,
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
                 // 2x2 Tactile Controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
