@@ -77,7 +77,7 @@ private enum class PhoneTab(val label: String) {
     LOCAL("离线曲库"),
     ONLINE("联网搜歌"),
     QUEUE("已点队列"),
-    CONTROLS("播控")
+    CONTROLS("演唱")
 }
 
 @Composable
@@ -393,7 +393,17 @@ fun PhonePortraitScreen(
                                     if (selected) Modifier.background(PhonePinkBrush)
                                     else Modifier.background(Color.Transparent)
                                 )
-                                .clickable { activeTab = tab }
+                                .clickable {
+                                    if (tab == PhoneTab.CONTROLS) {
+                                        when {
+                                            nowPlaying.songId.isNotBlank() -> vm.setFullScreenPlayer(true)
+                                            queue.isNotEmpty() -> vm.playNextFromQueue(showScoreModalIfEligible = false)
+                                            else -> activeTab = tab
+                                        }
+                                    } else {
+                                        activeTab = tab
+                                    }
+                                }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -457,39 +467,19 @@ fun PhonePortraitScreen(
                             onCancelDownload = vm::cancelDownload
                         )
                         PhoneTab.QUEUE -> PhoneQueueTab(
-                            nowPlaying = nowPlaying,
                             queue = queue,
                             topScores = topScores,
                             isLoopEnabled = isLoopEnabled,
                             hasOfflineSongs = offlineSongs.isNotEmpty(),
-                            onStartOrOpenPlayer = {
-                                if (nowPlaying.songId.isNotBlank()) {
-                                    vm.setFullScreenPlayer(true)
-                                } else if (queue.isNotEmpty()) {
-                                    vm.playNextFromQueue(showScoreModalIfEligible = false)
-                                } else {
-                                    vm.shuffleOfflineLibraryToQueue()
-                                }
-                            },
                             onPin = vm::pinQueueItem,
                             onRemove = vm::removeQueueItem,
                             onShuffleOffline = vm::shuffleOfflineLibraryToQueue
                         )
-                        PhoneTab.CONTROLS -> PhoneControlsTab(
-                            nowPlaying = nowPlaying,
-                            onTogglePlayPause = vm::togglePlayPause,
-                            onSkip = { vm.playNextFromQueue(showScoreModalIfEligible = false) },
-                            onReplay = vm::replayCurrent,
-                            onToggleVocalMode = vm::cycleVocalMode,
-                            onOpenPlayer = {
-                                if (nowPlaying.songId.isNotBlank()) {
-                                    vm.setFullScreenPlayer(true)
-                                } else if (offlineSongs.isNotEmpty()) {
-                                    vm.playLocalSongNow(offlineSongs.first())
-                                } else {
-                                    vm.showToast("请先在「离线曲库」选一首歌")
-                                }
-                            }
+                        PhoneTab.CONTROLS -> PhoneEmptyStageTab(
+                            hasOfflineSongs = offlineSongs.isNotEmpty(),
+                            onShufflePlay = { vm.shuffleOfflineLibraryToQueue() },
+                            onGoLocal = { activeTab = PhoneTab.LOCAL },
+                            onGoOnline = { activeTab = PhoneTab.ONLINE }
                         )
                     }
                 }
@@ -1169,12 +1159,10 @@ private fun PhoneOnlineSearchTab(
 
 @Composable
 private fun PhoneQueueTab(
-    nowPlaying: NowPlayingUi,
     queue: List<QueueItemEntity>,
     topScores: List<ScoreRecordEntity>,
     isLoopEnabled: Boolean,
     hasOfflineSongs: Boolean,
-    onStartOrOpenPlayer: () -> Unit,
     onPin: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onShuffleOffline: () -> Unit
@@ -1184,33 +1172,6 @@ private fun PhoneQueueTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        item(key = "__start_play__") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(PhoneCyanBrush)
-                    .clickable(onClick = onStartOrOpenPlayer)
-                    .padding(vertical = 14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val label = when {
-                    nowPlaying.songId.isNotBlank() -> "▶ 进入唱歌画面（${nowPlaying.title}）"
-                    queue.isNotEmpty() -> "▶ 开始播放已点歌单"
-                    else -> "▶ 随机循环唱离线曲库"
-                }
-                Text(
-                    text = label,
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-            }
-        }
-
         if (queue.isEmpty()) {
             item(key = "__empty_queue__") {
                 Column(
@@ -1341,107 +1302,80 @@ private fun PhoneQueueTab(
 }
 
 @Composable
-private fun PhoneControlsTab(
-    nowPlaying: NowPlayingUi,
-    onTogglePlayPause: () -> Unit,
-    onSkip: () -> Unit,
-    onReplay: () -> Unit,
-    onToggleVocalMode: () -> Unit,
-    onOpenPlayer: () -> Unit
+private fun PhoneEmptyStageTab(
+    hasOfflineSongs: Boolean,
+    onShufflePlay: () -> Unit,
+    onGoLocal: () -> Unit,
+    onGoOnline: () -> Unit
 ) {
-    val isBacking = nowPlaying.vocalMode == VocalMode.ACCOMPANIMENT
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Giant 2x2 Tactile Control Grid aligned with wildktv_remote.html
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            PhoneBigCtrlTile(
-                text = if (nowPlaying.isPlaying) "⏸ 暂停播放" else "▶ 继续播放",
-                highlighted = false,
-                modifier = Modifier.weight(1f),
-                onClick = onTogglePlayPause
-            )
-            PhoneBigCtrlTile(
-                text = "⏭ 切下一首",
-                highlighted = false,
-                modifier = Modifier.weight(1f),
-                onClick = onSkip
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            PhoneBigCtrlTile(
-                text = "🔁 重唱这首",
-                highlighted = false,
-                modifier = Modifier.weight(1f),
-                onClick = onReplay
-            )
-            PhoneBigCtrlTile(
-                text = if (isBacking) "🎙 当前：纯伴奏" else "🎤 当前：原唱",
-                highlighted = isBacking,
-                modifier = Modifier.weight(1f),
-                onClick = onToggleVocalMode
-            )
-        }
-
-        // Open Full MV / Giant Lyrics Stage Button
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(PhonePinkBrush)
-                .clickable(onClick = onOpenPlayer)
-                .padding(vertical = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                "📺 打开大字歌词 / MV 演唱画面",
-                color = Color.White,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-        }
-    }
-}
-
-@Composable
-private fun PhoneBigCtrlTile(
-    text: String,
-    highlighted: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (highlighted) KtvNeonCyan.copy(alpha = 0.22f) else PhoneCtrlTileBg
-            )
-            .border(
-                width = 1.dp,
-                color = if (highlighted) KtvNeonCyan else KtvBorderSubtle,
-                shape = RoundedCornerShape(16.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(vertical = 26.dp, horizontal = 10.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 8.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = text,
-            color = if (highlighted) KtvNeonCyan else KtvTextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            text = "🎤 当前还没有正在演唱的歌曲",
+            color = KtvTextPrimary,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.ExtraBold
         )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "点歌后，点击「演唱」即可一步直达 MV 与大字歌词画面",
+            color = KtvTextSecondary,
+            fontSize = 14.sp
+        )
+        Spacer(Modifier.height(24.dp))
+
+        if (hasOfflineSongs) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(PhonePinkBrush)
+                    .clickable(onClick = onShufflePlay)
+                    .padding(vertical = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "🎲 随机循环开唱",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(PhoneSecBtnBg)
+                    .clickable(onClick = onGoLocal)
+                    .padding(vertical = 15.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("离线曲库选歌", color = PhoneSecBtnText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(PhoneCyanBrush)
+                    .clickable(onClick = onGoOnline)
+                    .padding(vertical = 15.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("联网搜新歌", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
