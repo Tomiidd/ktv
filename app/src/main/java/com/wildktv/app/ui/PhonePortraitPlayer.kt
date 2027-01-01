@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -357,14 +358,21 @@ fun PhonePortraitPlayer(
                             .weight(1f)
                             .fillMaxWidth()
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "刚唱到哪句就点哪句对齐 · 当前偏移 ${String.format("%+.1fs", nowPlaying.lyricsOffsetMs / 1000f)}",
+                        color = KtvTextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("点歌词一秒对齐", color = KtvTextSecondary, fontSize = 11.sp)
-                        MiniChipButton("慢0.5s") { onAdjustLyricsOffset(-500L) }
-                        MiniChipButton("快0.5s") { onAdjustLyricsOffset(500L) }
+                        MiniChipButton("慢1s") { onAdjustLyricsOffset(-1000L) }
+                        MiniChipButton("慢0.2s") { onAdjustLyricsOffset(-200L) }
+                        MiniChipButton("快0.2s") { onAdjustLyricsOffset(200L) }
+                        MiniChipButton("快1s") { onAdjustLyricsOffset(1000L) }
                         MiniChipButton("搜词") { showLyricSearchDialog = true }
                     }
                 } else if (nowPlaying.showLyricsOverlay) {
@@ -797,10 +805,12 @@ private fun PhoneCenteredScrollingLyrics(
             )
         }
 
-        // Active centered karaoke line with smooth 60fps glowing color-wipe
+        // Active centered karaoke line with pixel-accurate 60fps single- & multi-line character sweep
         val activeLine = lyrics.getOrNull(activeIdx)
         if (activeLine != null) {
-            val progress = if (isBeforeFirst) 0f else LyricsParser.lineProgress(activeLine, adjustedMs)
+            val charProg = if (isBeforeFirst) 0f else LyricsParser.charProgress(activeLine, adjustedMs)
+            val textLen = activeLine.text.length
+            var layoutResult by remember(activeLine.text) { mutableStateOf<TextLayoutResult?>(null) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -817,9 +827,10 @@ private fun PhoneCenteredScrollingLyrics(
                         fontWeight = FontWeight.ExtraBold,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { layoutResult = it }
                     )
-                    if (progress > 0f) {
+                    if (charProg > 0f && textLen > 0) {
                         Text(
                             text = activeLine.text,
                             color = activeHighlight,
@@ -830,9 +841,39 @@ private fun PhoneCenteredScrollingLyrics(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.drawWithContent {
-                                val clamped = progress.coerceIn(0f, 1f)
-                                clipRect(right = size.width * clamped) {
+                                val lr = layoutResult
+                                if (charProg >= textLen.toFloat()) {
                                     this@drawWithContent.drawContent()
+                                } else if (lr != null && lr.layoutInput.text.length == textLen) {
+                                    val wholeIdx = kotlin.math.floor(charProg).toInt().coerceIn(0, textLen - 1)
+                                    val fracInChar = (charProg - wholeIdx).coerceIn(0f, 1f)
+                                    val curLineIdx = lr.getLineForOffset(wholeIdx)
+                                    for (l in 0 until curLineIdx) {
+                                        clipRect(
+                                            left = lr.getLineLeft(l) - 8f,
+                                            top = lr.getLineTop(l) - 6f,
+                                            right = lr.getLineRight(l) + 8f,
+                                            bottom = lr.getLineBottom(l) + 6f
+                                        ) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    }
+                                    val box = lr.getBoundingBox(wholeIdx)
+                                    val curRight = (box.left + (box.right - box.left) * fracInChar)
+                                        .coerceIn(lr.getLineLeft(curLineIdx), lr.getLineRight(curLineIdx))
+                                    clipRect(
+                                        left = lr.getLineLeft(curLineIdx) - 8f,
+                                        top = lr.getLineTop(curLineIdx) - 6f,
+                                        right = curRight,
+                                        bottom = lr.getLineBottom(curLineIdx) + 6f
+                                    ) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } else {
+                                    val clamped = (charProg / textLen.toFloat()).coerceIn(0f, 1f)
+                                    clipRect(right = size.width * clamped) {
+                                        this@drawWithContent.drawContent()
+                                    }
                                 }
                             }
                         )

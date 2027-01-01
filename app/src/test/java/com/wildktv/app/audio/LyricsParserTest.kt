@@ -43,4 +43,22 @@ class LyricsParserTest {
         assertEquals("邓紫棋 泡沫", com.wildktv.app.network.LyricsApi.cleanForLyrics("【邓紫棋】泡沫KTV"))
         assertEquals("Beyond 海阔天空", com.wildktv.app.network.LyricsApi.cleanForLyrics("Beyond《海阔天空》KTV原版伴奏(带歌词)"))
     }
+
+    @Test
+    fun parsesMixedTruncatedYrcWithTrailingLrcAndCharProgress() {
+        val mixed = """
+            [10000,3000](10000,1000,0)那(11000,1000,0)夜(12000,1000,0)我 
+            [14000,3000](14000,1000,0)喝(15000,1000,0)醉(16000,1000,0)了
+            [18000,3000](18000,1000,0)拉(19000,1000,0)着(20000,1000,0)手
+            [07:02.855]如果那天你不知道我喝了多少杯
+            [07:08.253]你就不会明白你究竟有多美
+        """.trimIndent()
+
+        val lines = LyricsParser.parse(mixed)
+        assertEquals(5, lines.size)
+        assertEquals("那夜我", lines[0].text)
+        assertEquals(422_855L, lines[3].startMs)
+        val cp = LyricsParser.charProgress(lines[0], 11_500L)
+        assertTrue("Expected ~1.5 chars, got $cp", cp in 1.45f..1.55f)
+    }
 }

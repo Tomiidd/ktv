@@ -1455,13 +1455,15 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
 
     fun alignLyricsToLine(lineStartMs: Long, lineText: String) {
         val currentPos = player.currentPosition.coerceAtLeast(0L)
-        val newOffset = (lineStartMs - currentPos).coerceIn(-60_000L, 60_000L)
+        // Add +250ms human reaction compensation: when you hear the first word and tap, ~0.25s has elapsed
+        val newOffset = (lineStartMs - currentPos + 250L).coerceIn(-60_000L, 60_000L)
         val shortLabel = lineText.trim().take(8)
         applyLyricsOffset(newOffset, String.format("已对齐到「%s」(%+.1fs)", shortLabel, newOffset / 1000f))
     }
 
     private fun applyLyricsOffset(newOffset: Long, toastText: String) {
         _nowPlaying.update { it.copy(lyricsOffsetMs = newOffset) }
+        currentSongEntity = currentSongEntity?.copy(lyricsOffsetMs = newOffset)
         currentSongEntity?.let { cur ->
             viewModelScope.launch(Dispatchers.IO) {
                 if (cur.isUsbStorage) {

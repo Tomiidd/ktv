@@ -213,7 +213,7 @@ class BilibiliApi(
         private val WBI_FILTER_REGEX = Regex("[!'()*]")
         private val CID_HTML_REGEX = Regex("\"cid\"\\s*:\\s*(\\d{6,})")
         private val HTML_TAG_REGEX = Regex("<[^>]+>")
-        private val BRACKET_NOISE_REGEX = Regex("[【\\[(（][^】\\])）]*?(KTV|ktv|伴奏|纯伴奏|原唱|歌词|高清|MV|mv|消音|完整版|无损|动态歌词|立体声|卡拉OK|4K|1080P)[^】\\])）]*?[】\\])）]")
+        private val BRACKET_NOISE_REGEX = Regex("(?i)[【\\[(（][^】\\])）]*?(KTV|伴奏|纯伴奏|原唱|歌词|高清|MV|消音|完整版|无损|动态歌词|立体声|卡拉OK|4K|1080P|Hi-?Res|音频|画质|重制|杜比|高音质|60fps)[^】\\])）]*?[】\\])）]")
         private val WORD_NOISE_REGEX = Regex("(?i)(KTV版?|纯伴奏|伴奏版|伴奏|高清MV|官方MV|MV|原唱|动态歌词|滚动歌词|纯享版|完整版|无水印)")
         private val MULTI_SPACE_REGEX = Regex("\\s+")
         private val GUILLEMET_REGEX = Regex("《([^》]+)》")

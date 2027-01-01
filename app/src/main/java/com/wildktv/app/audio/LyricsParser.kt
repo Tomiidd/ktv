@@ -41,15 +41,26 @@ object LyricsParser {
                     fullText.append(wText)
                 }
             }
-            if (fullText.isNotBlank()) {
-                yrcParsed.add(LyricLine(startMs, startMs + durMs, fullText.toString(), words))
+            val cleanedFull = fullText.toString().trimEnd()
+            if (cleanedFull.isNotBlank()) {
+                yrcParsed.add(LyricLine(startMs, startMs + durMs, cleanedFull, words))
             }
         }
         if (yrcParsed.size >= 3) {
-            return yrcParsed.sortedBy { it.startMs }
+            val sortedYrc = yrcParsed.sortedBy { it.startMs }.toMutableList()
+            val yrcMaxMs = sortedYrc.last().endMs
+            // If NetEase YRC was truncated and supplemented with trailing standard LRC lines, merge them cleanly
+            val trailingLrc = parseStandardLrc(lines).filter { it.startMs > yrcMaxMs + 2500L }
+            if (trailingLrc.isNotEmpty()) {
+                sortedYrc.addAll(trailingLrc)
+            }
+            return sortedYrc
         }
 
-        // Standard LRC format
+        return parseStandardLrc(lines)
+    }
+
+    private fun parseStandardLrc(lines: List<String>): List<LyricLine> {
         val rawEntries = mutableListOf<Pair<Long, String>>()
         for (line in lines) {
             val matches = lrcTimeRegex.findAll(line).toList()
@@ -101,14 +112,15 @@ object LyricsParser {
     }
 
     /**
-     * Computes 0f..1f horizontal color-wipe progress for a given line at [positionMs].
+     * Computes exact fractional character position (0f .. line.text.length) at [positionMs]
+     * for pixel-accurate single-line and multi-line karaoke sweep via TextLayoutResult.
      */
-    fun lineProgress(line: LyricLine, positionMs: Long): Float {
-        if (positionMs <= line.startMs) return 0f
-        if (positionMs >= line.endMs) return 1f
+    fun charProgress(line: LyricLine, positionMs: Long): Float {
+        val totalChars = line.text.length
+        if (totalChars <= 0 || positionMs <= line.startMs) return 0f
+        if (positionMs >= line.endMs) return totalChars.toFloat()
 
         if (line.words.isNotEmpty()) {
-            val totalChars = line.text.length.coerceAtLeast(1)
             var coveredChars = 0f
             for (w in line.words) {
                 val wEnd = w.startMs + w.durationMs.coerceAtLeast(1L)
@@ -122,10 +134,19 @@ object LyricsParser {
                     else -> break
                 }
             }
-            return (coveredChars / totalChars).coerceIn(0f, 1f)
+            return coveredChars.coerceIn(0f, totalChars.toFloat())
         }
 
         val span = (line.endMs - line.startMs).coerceAtLeast(1L)
-        return ((positionMs - line.startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        val frac = ((positionMs - line.startMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        return frac * totalChars.toFloat()
+    }
+
+    /**
+     * Computes 0f..1f horizontal color-wipe progress for a given line at [positionMs].
+     */
+    fun lineProgress(line: LyricLine, positionMs: Long): Float {
+        val totalChars = line.text.length.coerceAtLeast(1)
+        return (charProgress(line, positionMs) / totalChars.toFloat()).coerceIn(0f, 1f)
     }
 }
