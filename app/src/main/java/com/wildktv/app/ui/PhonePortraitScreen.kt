@@ -193,8 +193,9 @@ fun PhonePortraitScreen(
                     generateQr = vm::generateQr,
                     onExitFullScreen = {
                         isLandscapePlayer = false
-                        vm.setFullScreenPlayer(false)
                     },
+                    exitButtonLabel = "返回",
+                    isPhoneLandscape = true,
                     onTogglePlayPause = vm::togglePlayPause,
                     onSkip = { vm.playNextFromQueue(showScoreModalIfEligible = true) },
                     onReplay = vm::replayCurrent,

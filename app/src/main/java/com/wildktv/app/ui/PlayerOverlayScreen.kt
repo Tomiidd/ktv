@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -88,6 +89,8 @@ fun PlayerOverlayScreen(
     qrUrl: String?,
     generateQr: (String) -> Bitmap?,
     onExitFullScreen: () -> Unit,
+    exitButtonLabel: String = "点歌台",
+    isPhoneLandscape: Boolean = false,
     onTogglePlayPause: () -> Unit,
     onSkip: () -> Unit,
     onReplay: () -> Unit,
@@ -133,6 +136,7 @@ fun PlayerOverlayScreen(
         when {
             showLyricSearchDialog -> showLyricSearchDialog = false
             scoreSummary != null -> onDismissScoreNext()
+            isPhoneLandscape -> onExitFullScreen()
             showControls -> hideControls()
             else -> onExitFullScreen()
         }
@@ -341,11 +345,12 @@ fun PlayerOverlayScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
+                .then(if (isPhoneLandscape) Modifier.displayCutoutPadding() else Modifier)
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            // Left: Back to Console + Title + Next 5 Songs Queue
+            // Left: Back to Console / Portrait Player + Title + Next 5 Songs Queue
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
@@ -362,8 +367,13 @@ fun PlayerOverlayScreen(
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Default.QueueMusic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text("点歌台", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Icon(
+                                imageVector = if (isPhoneLandscape) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.QueueMusic,
+                                contentDescription = exitButtonLabel,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(exitButtonLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
 
