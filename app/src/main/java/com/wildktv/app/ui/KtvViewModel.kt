@@ -345,6 +345,7 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         // Start hotspot HTTP server & startup scans asynchronously off the Main Thread
         // (USB scan is triggered cleanly by MainActivity.onResume() to avoid duplicate startup scans)
         startHttpServer()
+        recoverOrphanedLocalSongs()
         refreshCacheSize()
         refreshNetworkStatus()
         registerNetworkCallback()
@@ -1673,6 +1674,38 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
         viewModelScope.launch {
             delay(2400)
             if (_toastMessage.value == msg) _toastMessage.value = null
+        }
+    }
+
+    private fun recoverOrphanedLocalSongs() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val scanned = PortableLibraryHelper.scanLibraryDir(downloader.songsDir, maxDepth = 2)
+                if (scanned.isEmpty()) return@runCatching
+                val existing = dao.getDownloadedSongsSync()
+                val existingIds = existing.mapTo(HashSet()) { it.id }
+                val existingPaths = existing.mapNotNullTo(HashSet()) { it.localVideoPath }
+                var recoveredCount = 0
+                for (song in scanned) {
+                    val vPath = song.localVideoPath ?: continue
+                    if (song.id in existingIds || vPath in existingPaths) continue
+                    val fixedArtist = when (song.artist) {
+                        "U盘曲库", "U盘视频", "U盘音频" -> "本地曲库"
+                        else -> song.artist
+                    }
+                    dao.upsertSong(
+                        song.copy(
+                            artist = fixedArtist,
+                            sourceType = if (!song.sourceBvid.isNullOrBlank()) "bilibili" else "local",
+                            isDownloaded = true
+                        )
+                    )
+                    recoveredCount++
+                }
+                if (recoveredCount > 0) {
+                    _cacheSizeMb.value = downloader.totalCacheSizeBytes() / (1024f * 1024f)
+                }
+            }
         }
     }
 
