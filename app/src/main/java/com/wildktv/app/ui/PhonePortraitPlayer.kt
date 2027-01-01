@@ -14,9 +14,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,6 +30,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.wildktv.app.audio.LiveScoringState
+import com.wildktv.app.audio.LyricLine
+import com.wildktv.app.audio.LyricsParser
 import com.wildktv.app.data.AiSeparationState
 import com.wildktv.app.data.QueueItemEntity
 import com.wildktv.app.data.ScoreSummary
@@ -52,15 +60,18 @@ fun PhonePortraitPlayer(
     onTriggerAiSeparate: () -> Unit,
     onToggleLyrics: () -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit,
+    onAlignLyricsToLine: (Long, String) -> Unit,
     onManualSearchLyrics: (String) -> Unit,
     onDismissScoreNext: () -> Unit,
     onDismissScoreReplay: () -> Unit
 ) {
     var showLyricSearchDialog by remember { mutableStateOf(false) }
+    var expandVideoWithLyrics by remember(nowPlaying.songId) { mutableStateOf(false) }
     var lyricQueryInput by remember(nowPlaying.songId) {
         mutableStateOf("${nowPlaying.title} ${nowPlaying.artist}".trim())
     }
     val liveScoring by liveScoringFlow.collectAsState()
+    val isLyricsFocus = nowPlaying.showLyricsOverlay && !expandVideoWithLyrics
 
     BackHandler(enabled = !showLyricSearchDialog && scoreSummary == null) {
         onBackToConsole()
@@ -130,47 +141,41 @@ fun PhonePortraitPlayer(
                 }
             }
 
-            // 2. 16:9 MV Video Stage
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            keepScreenOn = true
-                            this.player = player
-                        }
-                    },
-                    update = { view ->
-                        if (view.player != player) view.player = player
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                if (nowPlaying.isAudioOnly) {
+            // 2. Video Stage: full 16:9 when lyrics OFF (or expanded), compact mini-MV header when lyrics ON (Quanmin KGe style)
+            if (isLyricsFocus) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(KtvSurface)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(Color(0xFF2E145E), Color(0xFF120C28), Color(0xFF070712))
-                                )
-                            ),
+                            .size(width = 104.dp, height = 62.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black)
+                            .clickable { expandVideoWithLyrics = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    useController = false
+                                    keepScreenOn = true
+                                    this.player = player
+                                }
+                            },
+                            update = { view ->
+                                if (view.player != player) view.player = player
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (nowPlaying.isAudioOnly) {
                             Box(
                                 modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
+                                    .fillMaxSize()
                                     .background(PhonePinkBrush),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -178,39 +183,136 @@ fun PhonePortraitPlayer(
                                     Icons.Default.MusicNote,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
-                            Text("纯音频伴唱中", color = KtvNeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                }
 
-                if (nowPlaying.isLoading) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = KtvNeonPink)
-                        Spacer(Modifier.height(6.dp))
-                        Text("正在缓冲高清 MV...", color = Color.White, fontSize = 13.sp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = nowPlaying.title.ifBlank { "正在播放" },
+                            color = KtvTextPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = nowPlaying.artist.ifBlank { "星野 KTV" },
+                            color = KtvTextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                }
 
-                // Compact live score chip in top-right corner of video when scoring active
-                if (scoringMode != ScoringMode.OFF && liveScoring.isActive) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .border(1.dp, KtvGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(PhoneSecBtnBg)
+                            .clickable { expandVideoWithLyrics = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Text(
-                            text = "实时评分 ${liveScoring.currentScore}",
-                            color = KtvGold,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Black
-                        )
+                        Text("展开画面", color = PhoneSecBtnText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                keepScreenOn = true
+                                this.player = player
+                            }
+                        },
+                        update = { view ->
+                            if (view.player != player) view.player = player
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (nowPlaying.isAudioOnly) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(Color(0xFF2E145E), Color(0xFF120C28), Color(0xFF070712))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .background(PhonePinkBrush),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                                Text("纯音频伴唱中", color = KtvNeonCyan, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (nowPlaying.isLoading) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = KtvNeonPink)
+                            Spacer(Modifier.height(6.dp))
+                            Text("正在缓冲高清 MV...", color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+
+                    if (nowPlaying.showLyricsOverlay) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .clickable { expandVideoWithLyrics = false }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("收起看大字歌词", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Compact live score chip in top-right corner of video when scoring active
+                    if (scoringMode != ScoringMode.OFF && liveScoring.isActive) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .border(1.dp, KtvGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "实时评分 ${liveScoring.currentScore}",
+                                color = KtvGold,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
                     }
                 }
             }
@@ -222,30 +324,48 @@ fun PhonePortraitPlayer(
                 onSeek = onSeek
             )
 
-            // 4. Giant Dual-Line Lyrics & Next-Up Area
+            // 4. Centered Multi-Line Scrolling Lyrics Stage (Quanmin KGe Style) & Next-Up Area
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .background(
+                        if (nowPlaying.showLyricsOverlay) {
+                            if (isKtvLightTheme) {
+                                Brush.verticalGradient(listOf(Color(0xFFF7F4EC), Color(0xFFF3F5FA)))
+                            } else {
+                                Brush.verticalGradient(listOf(Color(0xFF231D0F), Color(0xFF141022)))
+                            }
+                        } else {
+                            Brush.verticalGradient(listOf(PhoneBgDeep, PhoneBgDeep))
+                        }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (nowPlaying.showLyricsOverlay && nowPlaying.lyrics.isNotEmpty()) {
-                    KtvDualLineLyrics(
+                    PhoneCenteredScrollingLyrics(
                         lyrics = nowPlaying.lyrics,
                         playbackPositionMsFlow = playbackPositionMsFlow,
+                        isPlaying = nowPlaying.isPlaying,
                         lyricsOffsetMs = nowPlaying.lyricsOffsetMs,
-                        modifier = Modifier.fillMaxWidth()
+                        maxUpcomingLines = if (isLyricsFocus) 4 else 2,
+                        showPrevLine = isLyricsFocus,
+                        onTapLineToSync = onAlignLyricsToLine,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        MiniChipButton("慢 0.5s") { onAdjustLyricsOffset(-500L) }
-                        MiniChipButton("快 0.5s") { onAdjustLyricsOffset(500L) }
-                        MiniChipButton("重新搜词") { showLyricSearchDialog = true }
+                        Text("点歌词一秒对齐", color = KtvTextSecondary, fontSize = 11.sp)
+                        MiniChipButton("慢0.5s") { onAdjustLyricsOffset(-500L) }
+                        MiniChipButton("快0.5s") { onAdjustLyricsOffset(500L) }
+                        MiniChipButton("搜词") { showLyricSearchDialog = true }
                     }
                 } else if (nowPlaying.showLyricsOverlay) {
                     Text("暂未匹配到同步歌词", color = KtvTextSecondary, fontSize = 15.sp)
@@ -261,21 +381,20 @@ fun PhonePortraitPlayer(
                     }
                 } else {
                     Text(
-                        text = if (nowPlaying.lyrics.isNotEmpty()) "歌词叠加已关闭（MV 自带字幕）" else "点击下方「歌词」可开启大字歌词",
+                        text = if (nowPlaying.lyrics.isNotEmpty()) "歌词叠加已关闭（MV 自带字幕）" else "点击下方「歌词」可开启居中多行大字歌词",
                         color = KtvTextSecondary,
                         fontSize = 14.sp
                     )
+                    Spacer(Modifier.height(10.dp))
+                    val nextItem = upcomingQueue.firstOrNull()
+                    Text(
+                        text = if (nextItem != null) "下一首：${nextItem.title} - ${nextItem.artist}" else "队列空闲 · 唱完返回选歌",
+                        color = KtvTextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-
-                Spacer(Modifier.height(10.dp))
-                val nextItem = upcomingQueue.firstOrNull()
-                Text(
-                    text = if (nextItem != null) "下一首：${nextItem.title} - ${nextItem.artist}" else "队列空闲 · 唱完返回选歌",
-                    color = KtvTextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
 
             // 5. Bottom Senior Tactile Control Dock (Hero Vocal Switch + 2x2 Grid)
@@ -603,4 +722,145 @@ private fun PhoneScoreCelebrationModal(
 private fun formatTimeMs(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     return String.format("%d:%02d", totalSec / 60, totalSec % 60)
+}
+
+/**
+ * Quanmin-KGe style centered multi-line scrolling karaoke lyrics for phone portrait screens:
+ * - 60fps interpolated position between 10Hz player ticks for silky smooth color-wipe
+ * - Active line centered, bold, glowing warm-gold highlight wipe
+ * - Upcoming 3-4 lines below smoothly fading in alpha
+ * - Tap ANY line to snap lyrics sync offset instantaneously to current playback position
+ */
+@Composable
+private fun PhoneCenteredScrollingLyrics(
+    lyrics: List<LyricLine>,
+    playbackPositionMsFlow: StateFlow<Long>,
+    isPlaying: Boolean,
+    lyricsOffsetMs: Long,
+    maxUpcomingLines: Int,
+    showPrevLine: Boolean,
+    onTapLineToSync: (Long, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val anchorPosMs by playbackPositionMsFlow.collectAsState()
+    var smoothPosMs by remember { mutableLongStateOf(anchorPosMs) }
+
+    LaunchedEffect(anchorPosMs, isPlaying) {
+        smoothPosMs = anchorPosMs
+        if (!isPlaying) return@LaunchedEffect
+        val baseFrameMs = withFrameMillis { it }
+        while (true) {
+            val nowFrameMs = withFrameMillis { it }
+            val delta = (nowFrameMs - baseFrameMs).coerceIn(0L, 220L)
+            smoothPosMs = anchorPosMs + delta
+        }
+    }
+
+    val adjustedMs = smoothPosMs + lyricsOffsetMs
+    val rawActiveIdx = remember(lyrics, adjustedMs) {
+        LyricsParser.findActiveLineIndex(lyrics, adjustedMs)
+    }
+    val activeIdx = rawActiveIdx.coerceAtLeast(0)
+    val isBeforeFirst = rawActiveIdx < 0
+
+    val activeHighlight = if (isKtvLightTheme) Color(0xFFD97706) else Color(0xFFFFD166)
+    val activeBaseColor = if (isKtvLightTheme) Color(0xFF0F172A).copy(alpha = 0.34f) else Color.White.copy(alpha = 0.42f)
+    val activeGlow = remember(isKtvLightTheme) {
+        Shadow(
+            color = if (isKtvLightTheme) Color(0x55D97706) else Color(0xBBFFB703),
+            offset = Offset.Zero,
+            blurRadius = 14f
+        )
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Optional previous line faded out above
+        if (showPrevLine && !isBeforeFirst && activeIdx > 0) {
+            val prev = lyrics[activeIdx - 1]
+            Text(
+                text = prev.text,
+                color = KtvTextSecondary.copy(alpha = 0.32f),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onTapLineToSync(prev.startMs, prev.text) }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+
+        // Active centered karaoke line with smooth 60fps glowing color-wipe
+        val activeLine = lyrics.getOrNull(activeIdx)
+        if (activeLine != null) {
+            val progress = if (isBeforeFirst) 0f else LyricsParser.lineProgress(activeLine, adjustedMs)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onTapLineToSync(activeLine.startMs, activeLine.text) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box {
+                    Text(
+                        text = activeLine.text,
+                        color = activeBaseColor,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (progress > 0f) {
+                        Text(
+                            text = activeLine.text,
+                            color = activeHighlight,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            style = TextStyle(shadow = activeGlow),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.drawWithContent {
+                                val clamped = progress.coerceIn(0f, 1f)
+                                clipRect(right = size.width * clamped) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Upcoming 3-4 lines progressively fading down (Quanmin KGe cadence)
+        val alphas = floatArrayOf(0.76f, 0.52f, 0.34f, 0.18f)
+        for (offset in 1..maxUpcomingLines) {
+            val nextLine = lyrics.getOrNull(activeIdx + offset) ?: break
+            val alpha = alphas[(offset - 1).coerceAtMost(alphas.lastIndex)]
+            val sizeSp = if (offset == 1) 19.sp else 17.sp
+            Text(
+                text = nextLine.text,
+                color = KtvTextPrimary.copy(alpha = alpha),
+                fontSize = sizeSp,
+                fontWeight = if (offset == 1) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onTapLineToSync(nextLine.startMs, nextLine.text) }
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+    }
 }

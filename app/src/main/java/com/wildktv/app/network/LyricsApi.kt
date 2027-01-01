@@ -32,7 +32,7 @@ class LyricsApi(
         }
     }
 
-    suspend fun fetchLyrics(title: String, artist: String): String? = withContext(Dispatchers.IO) {
+    suspend fun fetchLyrics(title: String, artist: String, durationSec: Int = 0): String? = withContext(Dispatchers.IO) {
         val cleanedTitle = cleanForLyrics(title)
         val cleanedArtist = cleanForLyrics(artist)
         if (cleanedTitle.isEmpty() && cleanedArtist.isEmpty()) return@withContext null
@@ -54,38 +54,51 @@ class LyricsApi(
         }
 
         for (q in queries) {
-            val lrc = fetchFromNetEase(q)
+            val lrc = fetchFromNetEase(q, durationSec)
             if (!lrc.isNullOrBlank()) {
-                Log.i(TAG, "Matched NetEase lyrics for query='$q' (${lrc.length} chars)")
+                Log.i(TAG, "Matched NetEase lyrics for query='$q' dur=${durationSec}s (${lrc.length} chars)")
                 return@withContext lrc
             }
         }
 
-        // Fallback: LRCLIB open karaoke lyrics database
-        fetchFromLrcLib(cleanedTitle.ifBlank { title }, cleanedArtist)
+        // Fallback: LRCLIB open karaoke lyrics database (with duration matching)
+        fetchFromLrcLib(cleanedTitle.ifBlank { title }, cleanedArtist, durationSec)
     }
 
-    private fun fetchFromNetEase(query: String): String? = runCatching {
+    private fun fetchFromNetEase(query: String, durationSec: Int): String? = runCatching {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val searchReq = Request.Builder()
-            .url("https://music.163.com/api/search/get/web?s=$encoded&type=1&limit=5")
+            .url("https://music.163.com/api/search/get/web?s=$encoded&type=1&limit=8")
             .header("User-Agent", BilibiliApi.USER_AGENT)
             .header("Referer", "https://music.163.com/")
             .build()
 
-        val candidateIds = mutableListOf<Long>()
+        // Pair of (songId, durationMs)
+        val candidates = mutableListOf<Pair<Long, Long>>()
         client.newCall(searchReq).execute().use { resp ->
             val root = JSONObject(resp.body?.string().orEmpty())
             val songs = root.optJSONObject("result")?.optJSONArray("songs")
             if (songs != null) {
-                for (i in 0 until songs.length().coerceAtMost(3)) {
-                    val id = songs.getJSONObject(i).optLong("id", 0L)
-                    if (id > 0L) candidateIds.add(id)
+                for (i in 0 until songs.length().coerceAtMost(8)) {
+                    val obj = songs.getJSONObject(i)
+                    val id = obj.optLong("id", 0L)
+                    val durMs = obj.optLong("duration", 0L)
+                    if (id > 0L) candidates.add(id to durMs)
                 }
             }
         }
 
-        for (songId in candidateIds) {
+        val orderedIds = if (durationSec > 10 && candidates.size > 1) {
+            val targetMs = durationSec * 1000L
+            candidates.sortedBy { (_, durMs) ->
+                if (durMs > 0L) kotlin.math.abs(durMs - targetMs) else Long.MAX_VALUE / 2
+            }.take(4).map { it.first }
+        } else {
+            candidates.take(4).map { it.first }
+        }
+
+        var fallbackLrc: String? = null
+        for (songId in orderedIds) {
             val lyricReq = Request.Builder()
                 .url("https://music.163.com/api/song/lyric?id=$songId&lv=1&kv=1&yv=1")
                 .header("User-Agent", BilibiliApi.USER_AGENT)
@@ -97,13 +110,15 @@ class LyricsApi(
                 val yrc = root.optJSONObject("yrc")?.optString("lyric").orEmpty()
                 if (yrc.isNotBlank() && yrc.contains("[") && yrc.length > 60) return@runCatching yrc
                 val lrc = root.optJSONObject("lrc")?.optString("lyric").orEmpty()
-                if (lrc.isNotBlank() && lrc.contains("[") && lrc.length > 60) return@runCatching lrc
+                if (fallbackLrc == null && lrc.isNotBlank() && lrc.contains("[") && lrc.length > 60) {
+                    fallbackLrc = lrc
+                }
             }
         }
-        null
+        fallbackLrc
     }.getOrNull()
 
-    private fun fetchFromLrcLib(title: String, artist: String): String? = runCatching {
+    private fun fetchFromLrcLib(title: String, artist: String, durationSec: Int): String? = runCatching {
         val q = URLEncoder.encode("$title $artist".trim(), "UTF-8")
         val req = Request.Builder()
             .url("https://lrclib.net/api/search?q=$q")
@@ -111,11 +126,21 @@ class LyricsApi(
             .build()
         client.newCall(req).execute().use { resp ->
             val arr = org.json.JSONArray(resp.body?.string().orEmpty())
+            var bestLrc: String? = null
+            var bestDiff = Int.MAX_VALUE
             for (i in 0 until arr.length()) {
-                val synced = arr.getJSONObject(i).optString("syncedLyrics")
-                if (synced.isNotBlank() && synced.contains("[")) return@runCatching synced
+                val obj = arr.getJSONObject(i)
+                val synced = obj.optString("syncedLyrics")
+                if (synced.isBlank() || !synced.contains("[")) continue
+                if (durationSec <= 10) return@runCatching synced
+                val dur = obj.optDouble("duration", -1.0).toInt()
+                val diff = if (dur > 0) kotlin.math.abs(dur - durationSec) else 9999
+                if (diff < bestDiff) {
+                    bestDiff = diff
+                    bestLrc = synced
+                }
             }
+            bestLrc
         }
-        null
     }.getOrNull()
 }

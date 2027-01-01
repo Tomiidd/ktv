@@ -231,6 +231,7 @@ fun PhonePortraitScreen(
                     onTriggerAiSeparate = vm::triggerAiSeparationForCurrent,
                     onToggleLyrics = vm::toggleLyricsOverlay,
                     onAdjustLyricsOffset = vm::adjustLyricsOffset,
+                    onAlignLyricsToLine = vm::alignLyricsToLine,
                     onManualSearchLyrics = vm::manualFetchLyrics,
                     onDismissScoreNext = vm::dismissScoreAndNext,
                     onDismissScoreReplay = vm::dismissScoreAndReplay

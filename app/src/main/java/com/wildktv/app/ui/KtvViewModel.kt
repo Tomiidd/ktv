@@ -1191,7 +1191,9 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 File(p).takeIf { it.exists() && it.length() > 20 }?.readText()
             }
             val rawLyrics = existingLocal ?: if (_isOnline.value) {
-                val fetched = lyricsApi.fetchLyrics(latestSong.title, latestSong.artist)
+                val durSec = latestSong.durationSec.takeIf { it > 0 }
+                    ?: (_nowPlaying.value.durationMs / 1000L).toInt().coerceAtLeast(0)
+                val fetched = lyricsApi.fetchLyrics(latestSong.title, latestSong.artist, durSec)
                 if (!fetched.isNullOrBlank() && latestSong.isDownloaded) {
                     runCatching {
                         val videoFile = latestSong.localVideoPath?.let { File(it) }
@@ -1446,7 +1448,18 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
     }
 
     fun adjustLyricsOffset(deltaMs: Long) {
-        val newOffset = (_nowPlaying.value.lyricsOffsetMs + deltaMs).coerceIn(-15000L, 15000L)
+        val newOffset = (_nowPlaying.value.lyricsOffsetMs + deltaMs).coerceIn(-60_000L, 60_000L)
+        applyLyricsOffset(newOffset, String.format("歌词同步偏移：%+.1f 秒", newOffset / 1000f))
+    }
+
+    fun alignLyricsToLine(lineStartMs: Long, lineText: String) {
+        val currentPos = player.currentPosition.coerceAtLeast(0L)
+        val newOffset = (lineStartMs - currentPos).coerceIn(-60_000L, 60_000L)
+        val shortLabel = lineText.trim().take(8)
+        applyLyricsOffset(newOffset, String.format("已对齐到「%s」(%+.1fs)", shortLabel, newOffset / 1000f))
+    }
+
+    private fun applyLyricsOffset(newOffset: Long, toastText: String) {
         _nowPlaying.update { it.copy(lyricsOffsetMs = newOffset) }
         currentSongEntity?.let { cur ->
             viewModelScope.launch(Dispatchers.IO) {
@@ -1459,16 +1472,18 @@ class KtvViewModel(application: Application) : AndroidViewModel(application), Kt
                 }
             }
         }
-        showToast(String.format("歌词同步偏移：%.1f 秒", newOffset / 1000f))
+        showToast(toastText)
     }
 
     fun manualFetchLyrics(customQuery: String) {
         val song = currentSongEntity ?: return
         val q = customQuery.trim()
         if (q.isEmpty()) return
+        val durSec = song.durationSec.takeIf { it > 0 }
+            ?: (_nowPlaying.value.durationMs / 1000L).toInt().coerceAtLeast(0)
         viewModelScope.launch(Dispatchers.IO) {
             showToast("正在搜索歌词：$q ...")
-            val fetched = lyricsApi.fetchLyrics(q, "")
+            val fetched = lyricsApi.fetchLyrics(q, "", durSec)
             val parsed = LyricsParser.parse(fetched)
             if (parsed.isNotEmpty() && !fetched.isNullOrBlank()) {
                 val videoFile = song.localVideoPath?.let { File(it) }
